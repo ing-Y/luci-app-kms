@@ -134,6 +134,38 @@ rotate_log_if_needed() {
 	fi
 }
 
+ensure_arch_bins() {
+	if [ -x /usr/bin/vlmcsd ] && /usr/bin/vlmcsd -V >/dev/null 2>&1; then
+		return 0
+	fi
+	[ -d /usr/libexec/kms ] || return 1
+	local arch_u c picked=""
+	arch_u=$(uname -m 2>/dev/null)
+	case "$arch_u" in
+		aarch64*|arm64*) c="aarch64 armv7" ;;
+		x86_64*|amd64*) c="x86_64 i386" ;;
+		i?86*|x86*) c="i386" ;;
+		arm*) c="armv7 aarch64" ;;
+		mips*) c="mipsel mips" ;;
+		*) c="aarch64 x86_64 armv7 mipsel mips i386" ;;
+	esac
+	for arch in $c aarch64 x86_64 armv7 mipsel mips i386; do
+		if [ -x "/usr/libexec/kms/${arch}/vlmcsd" ] && "/usr/libexec/kms/${arch}/vlmcsd" -V >/dev/null 2>&1; then
+			picked="$arch"
+			break
+		fi
+	done
+	if [ -n "$picked" ]; then
+		mkdir -p /usr/bin
+		cp -f "/usr/libexec/kms/${picked}/vlmcsd" /usr/bin/vlmcsd
+		cp -f "/usr/libexec/kms/${picked}/vlmcs" /usr/bin/vlmcs
+		chmod 0755 /usr/bin/vlmcsd /usr/bin/vlmcs
+		rm -rf /usr/libexec/kms
+		return 0
+	fi
+	return 1
+}
+
 start_service() {
 	config_load kms
 	local enabled port auto_dns track_clients verbose_log random_epid renewal activation
@@ -142,6 +174,8 @@ start_service() {
 		remove_dns_rules
 		return 0
 	fi
+
+	ensure_arch_bins || return 1
 
 	config_get port main port "1688"
 	config_get_bool auto_dns main auto_dns 1

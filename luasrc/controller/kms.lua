@@ -404,11 +404,13 @@ function action_status()
 	local tracker = scan_clients(cur, domain, port)
 	local latest_client = tracker.clients[1]
 
-	local vlmcsd_ver = "Wind4/vlmcsd (svn1113)"
+	local arch = trim(sys.exec("uname -m 2>/dev/null"))
+	if arch == "" then arch = "unknown" end
+	local vlmcsd_ver = "Wind4/vlmcsd (svn1113) · " .. arch
 	if fs.access("/usr/bin/vlmcsd") then
 		local vout = trim(sys.exec("/usr/bin/vlmcsd -V 2>&1 | head -n 1"))
 		if vout ~= "" then
-			vlmcsd_ver = vout
+			vlmcsd_ver = vout .. " (" .. arch .. ")"
 		end
 	end
 

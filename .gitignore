@@ -1,4 +1,7 @@
 dist/
+prebuilt/
+release/
+out/
 *.ipk
 *.zip
 .DS_Store

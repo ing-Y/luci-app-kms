@@ -6,10 +6,21 @@ PKG_VERSION:=1.0.0
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=ing-Y
 
+ifeq ($(UNIVERSAL),1)
+PKGARCH:=all
+KMS_DEPENDS:=
+else
+KMS_DEPENDS:=+libc
+endif
+
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
+
+ifeq ($(UNIVERSAL),1)
+RSTRIP:=true
+endif
 
 define Package/luci-app-kms
 	SECTION:=luci
@@ -17,7 +28,7 @@ define Package/luci-app-kms
 	SUBMENU:=3. Applications
 	TITLE:=LuCI support for KMS Server (vlmcsd)
 	URL:=https://github.com/Wind4/vlmcsd
-	DEPENDS:=+libc
+	DEPENDS:=$(KMS_DEPENDS)
 endef
 
 define Package/luci-app-kms/description
@@ -36,10 +47,16 @@ define Build/Prepare
 	$(CP) ./vlmcsd/* $(PKG_BUILD_DIR)/vlmcsd/
 endef
 
+ifeq ($(UNIVERSAL),1)
+define Build/Compile
+	true
+endef
+else
 define Build/Compile
 	$(MAKE) -C $(PKG_BUILD_DIR)/vlmcsd \
 		CC="$(TARGET_CC)" \
 		AR="$(TARGET_AR)" \
+		LDFLAGS="-static" \
 		THREADS=1 \
 		DNS_PARSER=internal \
 		SAFE_MODE=1 \
@@ -49,11 +66,23 @@ define Build/Compile
 		VLMCSD_VERSION="svn1113" \
 		all
 endef
+endif
 
 define Package/luci-app-kms/install
+ifeq ($(UNIVERSAL),1)
+	$(INSTALL_DIR) $(1)/usr/libexec/kms
+	for arch in x86_64 i386 aarch64 armv7 mipsel mips; do \
+		if [ -d "./prebuilt/$$$$arch" ]; then \
+			$(INSTALL_DIR) "$(1)/usr/libexec/kms/$$$$arch"; \
+			$(INSTALL_BIN) "./prebuilt/$$$$arch/vlmcsd" "$(1)/usr/libexec/kms/$$$$arch/vlmcsd"; \
+			$(INSTALL_BIN) "./prebuilt/$$$$arch/vlmcs" "$(1)/usr/libexec/kms/$$$$arch/vlmcs"; \
+		fi; \
+	done
+else
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/vlmcsd/bin/vlmcsd $(1)/usr/bin/vlmcsd
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/vlmcsd/bin/vlmcs $(1)/usr/bin/vlmcs
+endif
 
 	$(INSTALL_DIR) $(1)/etc
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/vlmcsd/etc/vlmcsd.ini $(1)/etc/vlmcsd.ini
@@ -81,6 +110,52 @@ endef
 define Package/luci-app-kms/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+
+if [ -d /usr/libexec/kms ]; then
+	ARCH_U="$$(uname -m 2>/dev/null)"
+	REL_ARCH="$$(cat /etc/openwrt_release /etc/os-release 2>/dev/null | grep -iE 'DISTRIB_ARCH|OPENWRT_ARCH' | head -n 1)"
+	CANDS=""
+	case "$$ARCH_U" in
+		aarch64*|arm64*) CANDS="aarch64 armv7" ;;
+		x86_64*|amd64*) CANDS="x86_64 i386" ;;
+		i?86*|x86*) CANDS="i386" ;;
+		arm*) CANDS="armv7 aarch64" ;;
+		mips*)
+			case "$$REL_ARCH" in
+				*mipsel*) CANDS="mipsel mips" ;;
+				*)
+					ENDIAN=""
+					if command -v hexdump >/dev/null 2>&1 && [ -r /bin/sh ]; then
+						ENDIAN="$$(hexdump -n 1 -s 5 -e '1/1 "%02x"' /bin/sh 2>/dev/null)"
+					fi
+					if [ "$$ENDIAN" = "01" ]; then
+						CANDS="mipsel mips"
+					else
+						CANDS="mips mipsel"
+					fi
+					;;
+			esac
+			;;
+	esac
+	CANDS="$$CANDS aarch64 x86_64 armv7 mipsel mips i386"
+	PICKED=""
+	for c in $$CANDS; do
+		if [ -x "/usr/libexec/kms/$$c/vlmcsd" ] && "/usr/libexec/kms/$$c/vlmcsd" -V >/dev/null 2>&1; then
+			PICKED="$$c"
+			break
+		fi
+	done
+	if [ -n "$$PICKED" ]; then
+		mkdir -p /usr/bin
+		cp -f "/usr/libexec/kms/$$PICKED/vlmcsd" /usr/bin/vlmcsd
+		cp -f "/usr/libexec/kms/$$PICKED/vlmcs" /usr/bin/vlmcs
+		chmod 0755 /usr/bin/vlmcsd /usr/bin/vlmcs
+		rm -rf /usr/libexec/kms
+	else
+		echo "Warning: No compatible vlmcsd binary matched $$ARCH_U" >&2
+	fi
+fi
+
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 killall -HUP rpcd 2>/dev/null || true
@@ -100,6 +175,9 @@ define Package/luci-app-kms/prerm
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /etc/init.d/kms stop 2>/dev/null || true
 /etc/init.d/kms disable 2>/dev/null || true
+if [ ! -f /usr/lib/opkg/info/vlmcsd.list ]; then
+	rm -f /usr/bin/vlmcsd /usr/bin/vlmcs 2>/dev/null || true
+fi
 exit 0
 endef
 

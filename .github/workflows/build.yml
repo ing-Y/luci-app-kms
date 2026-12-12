@@ -1,4 +1,4 @@
-name: Build OpenWrt IPK
+name: Build Multi-Arch OpenWrt IPKs
 
 on:
   push:
@@ -6,12 +6,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Validate shell and Lua scripts
         run: |
           sudo apt-get update -qq
@@ -25,14 +23,52 @@ jobs:
             luac5.1 -p "$f"
           done < <(find luasrc -name '*.lua' -print0)
 
-      - name: Build IPK with OpenWrt SDK (x86_64)
+  build_arch:
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: x86_64
+            sdk: openwrt/sdk:x86-64-23.05.5
+            bin_key: x86_64
+          - name: i386_pentium4
+            sdk: openwrt/sdk:x86-generic-23.05.5
+            bin_key: i386
+          - name: aarch64_generic
+            sdk: openwrt/sdk:armsr-armv8-23.05.5
+            bin_key: aarch64
+          - name: aarch64_cortex-a53
+            sdk: openwrt/sdk:mediatek-filogic-23.05.5
+            bin_key: ""
+          - name: aarch64_cortex-a72
+            sdk: openwrt/sdk:bcm27xx-bcm2711-23.05.5
+            bin_key: ""
+          - name: arm_cortex-a9_vfpv3-d16
+            sdk: openwrt/sdk:mvebu-cortexa9-23.05.5
+            bin_key: armv7
+          - name: arm_cortex-a7_neon-vfpv4
+            sdk: openwrt/sdk:ipq40xx-generic-23.05.5
+            bin_key: ""
+          - name: mipsel_24kc
+            sdk: openwrt/sdk:ramips-mt7621-23.05.5
+            bin_key: mipsel
+          - name: mips_24kc
+            sdk: openwrt/sdk:ath79-generic-23.05.5
+            bin_key: mips
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build IPK in ${{ matrix.sdk }}
         run: |
           mkdir -p "${{ github.workspace }}/out"
           chmod 777 "${{ github.workspace }}/out"
           docker run --rm \
             -v "${{ github.workspace }}:/src:ro" \
             -v "${{ github.workspace }}/out:/out" \
-            openwrt/sdk:x86-64-23.05.5 \
+            "${{ matrix.sdk }}" \
             sh -e -c '
               SDK_DIR="/builder"
               if [ ! -d "$SDK_DIR" ] || [ ! -f "$SDK_DIR/Makefile" ]; then
@@ -46,32 +82,117 @@ jobs:
               make package/luci-app-kms/compile V=s
               IPK_PATH="$(find bin/packages -name "luci-app-kms_*.ipk" | head -n 1)"
               test -n "$IPK_PATH"
-              cp -v "$IPK_PATH" /out/luci-app-kms.ipk
-              chmod 644 /out/luci-app-kms.ipk
-              ls -lh /out/luci-app-kms.ipk
+              cp -v "$IPK_PATH" "/out/luci-app-kms-${{ matrix.name }}.ipk"
+              chmod 644 "/out/luci-app-kms-${{ matrix.name }}.ipk"
             '
 
-      - name: Verify built IPK contents
+      - name: Extract stripped static binaries if bin_key set
         run: |
-          mkdir -p /tmp/ipk_verify
-          tar -xzf out/luci-app-kms.ipk -C /tmp/ipk_verify 2>/dev/null || (cd /tmp/ipk_verify && ar x "${{ github.workspace }}/out/luci-app-kms.ipk")
-          tar -xzf /tmp/ipk_verify/control.tar.gz -C /tmp/ipk_verify
-          echo "=== control ==="
-          cat /tmp/ipk_verify/control
-          grep -q '^Version: 1.0.0$' /tmp/ipk_verify/control
-          mkdir -p /tmp/ipk_data
-          tar -xzf /tmp/ipk_verify/data.tar.gz -C /tmp/ipk_data
-          echo "=== installed files ==="
-          find /tmp/ipk_data -type f -exec ls -l {} +
-          test -x /tmp/ipk_data/usr/bin/vlmcsd
-          test -x /tmp/ipk_data/usr/bin/vlmcs
-          test -x /tmp/ipk_data/etc/init.d/kms
-          readelf -d /tmp/ipk_data/usr/bin/vlmcsd | grep NEEDED || true
-          readelf -d /tmp/ipk_data/usr/bin/vlmcs | grep NEEDED || true
+          IPK="${{ github.workspace }}/out/luci-app-kms-${{ matrix.name }}.ipk"
+          mkdir -p /tmp/ext/data
+          tar -xzf "$IPK" -C /tmp/ext 2>/dev/null || (cd /tmp/ext && ar x "$IPK")
+          tar -xzf /tmp/ext/control.tar.gz -C /tmp/ext
+          cat /tmp/ext/control
+          grep -q '^Version: 1.0.0$' /tmp/ext/control
+          tar -xzf /tmp/ext/data.tar.gz -C /tmp/ext/data
+          file /tmp/ext/data/usr/bin/vlmcsd
+          if [ -n "${{ matrix.bin_key }}" ]; then
+            mkdir -p "${{ github.workspace }}/out/bins/${{ matrix.bin_key }}"
+            cp /tmp/ext/data/usr/bin/vlmcsd "${{ github.workspace }}/out/bins/${{ matrix.bin_key }}/vlmcsd"
+            cp /tmp/ext/data/usr/bin/vlmcs "${{ github.workspace }}/out/bins/${{ matrix.bin_key }}/vlmcs"
+          fi
 
-      - name: Upload IPK artifact
+      - name: Upload per-arch output
         uses: actions/upload-artifact@v4
         with:
-          name: luci-app-kms-ipk
-          path: out/luci-app-kms.ipk
+          name: arch-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  build_universal:
+    needs: build_arch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all arch artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Assemble prebuilt static binaries and arch IPKs
+        run: |
+          mkdir -p "${{ github.workspace }}/prebuilt" "${{ github.workspace }}/release/arch"
+          for d in downloaded/arch-*; do
+            if [ -d "$d/bins" ]; then
+              cp -a "$d/bins/"* "${{ github.workspace }}/prebuilt/"
+            fi
+            cp -a "$d/"*.ipk "${{ github.workspace }}/release/arch/" || true
+          done
+          ls -la "${{ github.workspace }}/prebuilt/"*
+          ls -lh "${{ github.workspace }}/release/arch/"
+
+      - name: Verify all static binaries under QEMU user-mode
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+          for pair in \
+            "aarch64:qemu-aarch64-static" \
+            "armv7:qemu-arm-static" \
+            "mipsel:qemu-mipsel-static" \
+            "mips:qemu-mips-static"; do
+            arch="${pair%%:*}"
+            emu="${pair#*:}"
+            echo "=== Testing $arch via $emu ==="
+            file "prebuilt/$arch/vlmcsd"
+            ! readelf -d "prebuilt/$arch/vlmcsd" 2>/dev/null | grep -q NEEDED
+            $emu "prebuilt/$arch/vlmcsd" -V | head -n 2
+            $emu "prebuilt/$arch/vlmcs" -V | head -n 2
+          done
+          echo "=== Testing x86_64 & i386 ==="
+          file prebuilt/x86_64/vlmcsd prebuilt/i386/vlmcsd
+          ! readelf -d prebuilt/x86_64/vlmcsd 2>/dev/null | grep -q NEEDED
+          ! readelf -d prebuilt/i386/vlmcsd 2>/dev/null | grep -q NEEDED
+          prebuilt/x86_64/vlmcsd -V | head -n 2
+          (prebuilt/i386/vlmcsd -V 2>/dev/null || qemu-i386-static prebuilt/i386/vlmcsd -V) | head -n 2
+
+      - name: Build Universal (all) IPK
+        run: |
+          mkdir -p "${{ github.workspace }}/out"
+          chmod 777 "${{ github.workspace }}/out"
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "${{ github.workspace }}/out:/out" \
+            openwrt/sdk:x86-64-23.05.5 \
+            sh -e -c '
+              SDK_DIR="/builder"
+              if [ ! -d "$SDK_DIR" ] || [ ! -f "$SDK_DIR/Makefile" ]; then
+                SDK_DIR="$(pwd)"
+              fi
+              mkdir -p "$SDK_DIR/package/luci-app-kms"
+              cp -a /src/Makefile /src/vlmcsd /src/luasrc /src/root /src/prebuilt "$SDK_DIR/package/luci-app-kms/"
+              cd "$SDK_DIR"
+              echo "CONFIG_PACKAGE_luci-app-kms=y" >> .config
+              make defconfig
+              make package/luci-app-kms/compile UNIVERSAL=1 V=s
+              IPK_PATH="$(find bin/packages -name "luci-app-kms_*.ipk" | head -n 1)"
+              test -n "$IPK_PATH"
+              cp -v "$IPK_PATH" /out/luci-app-kms.ipk
+              chmod 644 /out/luci-app-kms.ipk
+            '
+          cp -v out/luci-app-kms.ipk release/luci-app-kms.ipk
+          mkdir -p /tmp/u_verify
+          tar -xzf release/luci-app-kms.ipk -C /tmp/u_verify 2>/dev/null || (cd /tmp/u_verify && ar x "${{ github.workspace }}/release/luci-app-kms.ipk")
+          tar -xzf /tmp/u_verify/control.tar.gz -C /tmp/u_verify
+          echo "=== Universal IPK control ==="
+          cat /tmp/u_verify/control
+          grep -q '^Architecture: all$' /tmp/u_verify/control
+          grep -q '^Version: 1.0.0$' /tmp/u_verify/control
+          ls -lh release/luci-app-kms.ipk release/arch/
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-kms-release
+          path: release/
           if-no-files-found: error
