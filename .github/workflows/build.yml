@@ -159,11 +159,23 @@ jobs:
             run_qemu "$qarch" "prebuilt/$arch/vlmcs" -V | head -n 2
           done
           echo "=== Testing x86_64 & i386 ==="
+          chmod +x prebuilt/x86_64/vlmcsd prebuilt/x86_64/vlmcs prebuilt/i386/vlmcsd prebuilt/i386/vlmcs
           file prebuilt/x86_64/vlmcsd prebuilt/i386/vlmcsd
           ! readelf -d prebuilt/x86_64/vlmcsd 2>/dev/null | grep -q NEEDED
           ! readelf -d prebuilt/i386/vlmcsd 2>/dev/null | grep -q NEEDED
           prebuilt/x86_64/vlmcsd -V | head -n 2
           (prebuilt/i386/vlmcsd -V 2>/dev/null || run_qemu i386 prebuilt/i386/vlmcsd -V) | head -n 2
+          echo "=== Live KMS v6 handshake & -v log format test ==="
+          prebuilt/x86_64/vlmcsd -D -F1 -P 11688 -v -l /tmp/vtest.log &
+          V_PID=$!
+          sleep 1
+          prebuilt/x86_64/vlmcs -6 -i 4 -n 1 -w TESTPC-WIN11 127.0.0.1:11688
+          kill $V_PID || true
+          wait $V_PID 2>/dev/null || true
+          cat /tmp/vtest.log
+          grep -q "<<< Incoming KMS request" /tmp/vtest.log
+          grep -q "Workstation name" /tmp/vtest.log
+          grep -q "TESTPC-WIN11" /tmp/vtest.log
 
       - name: Build Universal (all) IPK
         run: |

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-kms
-PKG_VERSION:=1.0.6
+PKG_VERSION:=1.0.7
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=ing-Y

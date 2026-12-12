@@ -246,6 +246,10 @@ local function format_ts_sec(ts_sec, fallback)
 	return fallback or "-"
 end
 
+local function is_loopback_ip(ip)
+	return not ip or ip == "127.0.0.1" or ip == "::1" or ip:match("^127%.") ~= nil
+end
+
 local function scan_clients(cur, domain, port)
 	local fs = require "nixio.fs"
 	local sys = require "luci.sys"
@@ -254,10 +258,70 @@ local function scan_clients(cur, domain, port)
 	local clients_by_ip = {}
 	local events = {}
 
+	local function record_activation(ip, machine, product, proto, ts_str, ts_sec, skip)
+		if skip or is_loopback_ip(ip) or machine == "kms-selfcheck" then
+			return
+		end
+		local prod = trim(product)
+		if prod == "" or prod == "Unknown" then
+			prod = "Windows / Office"
+		end
+		local rec = clients_by_ip[ip] or {
+			ip = ip,
+			count = 0,
+			products = {},
+			last_seen = format_ts_sec(ts_sec, ts_str),
+			last_ts = ts_sec or 0,
+			source = "KMS 协议激活"
+		}
+		rec.count = rec.count + 1
+		if (ts_sec or 0) >= (rec.last_ts or 0) then
+			rec.last_ts = ts_sec or 0
+			rec.last_seen = format_ts_sec(ts_sec, ts_str)
+		end
+		if machine and machine ~= "" then
+			rec.machine = machine
+		end
+		rec.last_product = prod
+		rec.last_proto = (proto and proto ~= "") and proto or "KMS"
+		rec.products[prod] = true
+		clients_by_ip[ip] = rec
+
+		events[#events + 1] = {
+			time = format_ts_sec(ts_sec, ts_str),
+			ip = ip,
+			machine = machine or "",
+			product = prod,
+			proto = rec.last_proto,
+			source = "KMS 激活"
+		}
+	end
+
 	local log_raw = fs.readfile(LOG_FILE) or ""
-	local current_ip = nil
-	local current_ts = ""
-	local current_ts_sec = 0
+	local active_ip = nil
+	local active_peer = nil
+	local active_ts = ""
+	local active_ts_sec = 0
+	local pending = nil
+
+	local function flush_pending()
+		if pending and active_ip then
+			local prod = pending.product
+			if not prod or prod == "" or prod == "Unknown" then
+				prod = pending.app
+			end
+			record_activation(
+				active_ip,
+				pending.machine,
+				prod,
+				pending.proto,
+				pending.ts or active_ts,
+				pending.ts_sec or active_ts_sec,
+				pending.skip
+			)
+		end
+		pending = nil
+	end
 
 	for line in log_raw:gmatch("[^\r\n]+") do
 		local ts = line:match("^(%d%d%d%d%-%d%d%-%d%d%s+%d%d:%d%d:%d%d):")
@@ -267,49 +331,63 @@ local function scan_clients(cur, domain, port)
 		local ts_sec = ts and parse_timestamp_sec(ts) or nil
 		local skip = ts_sec and cutoff > 0 and ts_sec <= cutoff
 
-		local ipv4 = body:match("connection accepted:%s*(%d+%.%d+%.%d+%.%d+):")
-		local ipv6 = body:match("connection accepted:%s*%[([0-9a-fA-F:]+)%]")
-		if ipv4 or ipv6 then
-			current_ip = ipv4 or ipv6
-			current_ts = ts or ""
-			current_ts_sec = ts_sec or 0
+		local acc_v4 = body:match("connection accepted:%s*(%d+%.%d+%.%d+%.%d+:%d+)")
+		local acc_v6 = body:match("connection accepted:%s*(%[[^%]]+%]:%d+)")
+		if acc_v4 or acc_v6 then
+			local peer = acc_v4 or acc_v6
+			local ip = acc_v4 and acc_v4:match("^(%d+%.%d+%.%d+%.%d+):") or acc_v6:match("^%[([^%]]+)%]:")
+			if ip then
+				ip = ip:gsub("^::ffff:", "")
+			end
+			if not is_loopback_ip(ip) then
+				flush_pending()
+				active_ip = ip
+				active_peer = peer
+				active_ts = ts or ""
+				active_ts_sec = ts_sec or 0
+			end
+		elseif body:match("connection closed:") then
+			local cls_peer = body:match("connection closed:%s*(%S+)%.?$")
+			if cls_peer then cls_peer = cls_peer:gsub("%.$", "") end
+			if active_peer and cls_peer == active_peer then
+				flush_pending()
+				active_ip = nil
+				active_peer = nil
+			end
+		elseif body:match("^<<<%s+Incoming KMS request") then
+			flush_pending()
+			if active_ip and not is_loopback_ip(active_ip) then
+				pending = {
+					ts = ts or active_ts,
+					ts_sec = ts_sec or active_ts_sec,
+					skip = skip,
+					proto = "KMS"
+				}
+			end
+		elseif body:match("^>>>%s+Sending response") then
+			flush_pending()
+		elseif pending then
+			local pv = body:match("^Protocol version%s*:%s*([%d%.]+)")
+			local app = body:match("^Application ID%s*:%s*%S+%s*%((.+)%)")
+			local sku = body:match("^SKU ID[^:]*:%s*%S+%s*%((.+)%)")
+			local ws = body:match("^Workstation name%s*:%s*(.+)$")
+			if pv then
+				pending.proto = "v" .. pv
+			elseif app then
+				pending.app = trim(app)
+			elseif sku then
+				pending.product = trim(sku)
+			elseif ws then
+				pending.machine = trim(ws)
+			end
 		else
 			local proto, machine, product = body:match("^KMS%s+(v[%d%.]+)%s+request%s+from%s+(%S+)%s+for%s+(.+)$")
-			if proto and machine and product and current_ip and not skip then
-				if current_ip ~= "127.0.0.1" and current_ip ~= "::1" and machine ~= "kms-selfcheck" then
-					local rec = clients_by_ip[current_ip] or {
-						ip = current_ip,
-						count = 0,
-						products = {},
-						last_seen = ts or current_ts,
-						last_ts = ts_sec or current_ts_sec,
-						source = "KMS 协议激活"
-					}
-					rec.count = rec.count + 1
-					if (ts_sec or current_ts_sec) >= (rec.last_ts or 0) then
-						rec.last_ts = ts_sec or current_ts_sec
-						rec.last_seen = format_ts_sec(ts_sec or current_ts_sec, ts or current_ts)
-					end
-					rec.machine = machine
-					rec.last_product = product
-					rec.last_proto = proto
-					rec.products[product] = true
-					clients_by_ip[current_ip] = rec
-
-					events[#events + 1] = {
-						time = ts or current_ts,
-						ip = current_ip,
-						machine = machine,
-						product = product,
-						proto = proto,
-						source = "KMS 激活"
-					}
-				end
-			elseif body:match("connection closed:") then
-				current_ip = nil
+			if proto and machine and product and active_ip then
+				record_activation(active_ip, machine, product, proto, ts or active_ts, ts_sec or active_ts_sec, skip)
 			end
 		end
 	end
+	flush_pending()
 
 	local srv_needle = "_vlmcs._tcp." .. domain
 	local dns_cmd = "(logread -e '_vlmcs._tcp' 2>/dev/null; grep -Fi '_vlmcs._tcp' /var/log/dnsmasq* /tmp/dnsmasq.log /tmp/log/dnsmasq* 2>/dev/null) | tail -n 120"
@@ -472,7 +550,7 @@ function action_status()
 			local f = io.open("/usr/lib/opkg/info/luci-app-kms.control", "r")
 			local v = f and f:read("*a"):match("Version:%s*(%S+)")
 			if f then f:close() end
-			return v or "1.0.6"
+			return v or "1.0.7"
 		end)(),
 		engine_version = vlmcsd_ver,
 		enabled = enabled,
