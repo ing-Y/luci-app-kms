@@ -68,8 +68,8 @@ define Build/Compile
 endef
 endif
 
-define Package/luci-app-kms/install
 ifeq ($(UNIVERSAL),1)
+define KMS_INSTALL_BINS
 	$(INSTALL_DIR) $(1)/usr/libexec/kms
 	for arch in x86_64 i386 aarch64 armv7 mipsel mips; do \
 		if [ -d "./prebuilt/$$$$arch" ]; then \
@@ -78,11 +78,17 @@ ifeq ($(UNIVERSAL),1)
 			$(INSTALL_BIN) "./prebuilt/$$$$arch/vlmcs" "$(1)/usr/libexec/kms/$$$$arch/vlmcs"; \
 		fi; \
 	done
+endef
 else
+define KMS_INSTALL_BINS
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/vlmcsd/bin/vlmcsd $(1)/usr/bin/vlmcsd
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/vlmcsd/bin/vlmcs $(1)/usr/bin/vlmcs
+endef
 endif
+
+define Package/luci-app-kms/install
+	$(call KMS_INSTALL_BINS,$(1))
 
 	$(INSTALL_DIR) $(1)/etc
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/vlmcsd/etc/vlmcsd.ini $(1)/etc/vlmcsd.ini
