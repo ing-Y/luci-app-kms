@@ -26,33 +26,35 @@ jobs:
           done < <(find luasrc -name '*.lua' -print0)
 
       - name: Build IPK with OpenWrt SDK (x86_64)
-        uses: docker://openwrt/sdk:x86-64-23.05.5
-        with:
-          args: >
-            sh -c '
-            set -e
-            PKG_DIR="$GITHUB_WORKSPACE"
-            SDK_DIR="/builder"
-            if [ ! -d "$SDK_DIR" ] || [ ! -f "$SDK_DIR/Makefile" ]; then
-              SDK_DIR="$(pwd)"
-            fi
-            mkdir -p "$SDK_DIR/package/luci-app-kms"
-            cp -a "$PKG_DIR"/* "$SDK_DIR/package/luci-app-kms/"
-            cd "$SDK_DIR"
-            echo "CONFIG_PACKAGE_luci-app-kms=y" >> .config
-            make defconfig
-            make package/luci-app-kms/compile V=s
-            mkdir -p "$PKG_DIR/out"
-            IPK_PATH="$(find bin/packages -name "luci-app-kms_*.ipk" | head -n 1)"
-            test -n "$IPK_PATH"
-            cp -v "$IPK_PATH" "$PKG_DIR/out/luci-app-kms.ipk"
-            ls -lh "$PKG_DIR/out/luci-app-kms.ipk"
+        run: |
+          mkdir -p "${{ github.workspace }}/out"
+          chmod 777 "${{ github.workspace }}/out"
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "${{ github.workspace }}/out:/out" \
+            openwrt/sdk:x86-64-23.05.5 \
+            sh -e -c '
+              SDK_DIR="/builder"
+              if [ ! -d "$SDK_DIR" ] || [ ! -f "$SDK_DIR/Makefile" ]; then
+                SDK_DIR="$(pwd)"
+              fi
+              mkdir -p "$SDK_DIR/package/luci-app-kms"
+              cp -a /src/* "$SDK_DIR/package/luci-app-kms/"
+              cd "$SDK_DIR"
+              echo "CONFIG_PACKAGE_luci-app-kms=y" >> .config
+              make defconfig
+              make package/luci-app-kms/compile V=s
+              IPK_PATH="$(find bin/packages -name "luci-app-kms_*.ipk" | head -n 1)"
+              test -n "$IPK_PATH"
+              cp -v "$IPK_PATH" /out/luci-app-kms.ipk
+              chmod 644 /out/luci-app-kms.ipk
+              ls -lh /out/luci-app-kms.ipk
             '
 
       - name: Verify built IPK contents
         run: |
           mkdir -p /tmp/ipk_verify
-          tar -xzf out/luci-app-kms.ipk -C /tmp/ipk_verify 2>/dev/null || (cd /tmp/ipk_verify && ar x "$GITHUB_WORKSPACE/out/luci-app-kms.ipk")
+          tar -xzf out/luci-app-kms.ipk -C /tmp/ipk_verify 2>/dev/null || (cd /tmp/ipk_verify && ar x "${{ github.workspace }}/out/luci-app-kms.ipk")
           tar -xzf /tmp/ipk_verify/control.tar.gz -C /tmp/ipk_verify
           echo "=== control ==="
           cat /tmp/ipk_verify/control
