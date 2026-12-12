@@ -13,7 +13,8 @@ local function send_json(data)
 end
 
 local function trim(s)
-	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local r = tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	return r
 end
 
 local function shell_quote(s)
@@ -361,6 +362,15 @@ local function check_dns_srv(domain, fqdn, port)
 	local target_srv = "_vlmcs._tcp." .. domain
 	local out = sys.exec(string.format("nslookup -type=srv %s 127.0.0.1 2>&1", shell_quote(target_srv))) or ""
 	local ok = out:find(fqdn, 1, true) ~= nil or (out:find(tostring(port), 1, true) ~= nil and out:lower():find("service") ~= nil)
+	if not ok then
+		-- BusyBox nslookup on some firmwares cannot query SRV; verify dnsmasq's generated config instead
+		local line = trim(sys.exec(string.format("grep -h %s /var/etc/dnsmasq.conf* /tmp/etc/dnsmasq.conf* 2>/dev/null | head -n 1",
+			shell_quote("^srv-host=" .. target_srv .. ","))))
+		if line ~= "" and line:find(fqdn, 1, true) and line:find("," .. tostring(port), 1, true)
+			and trim(sys.exec("pidof dnsmasq 2>/dev/null")) ~= "" then
+			return true, "dnsmasq: " .. line
+		end
+	end
 	return ok, trim(out)
 end
 
@@ -421,7 +431,12 @@ function action_status()
 	end
 
 	send_json({
-		version = "1.0.0",
+		version = (function()
+			local f = io.open("/usr/lib/opkg/info/luci-app-kms.control", "r")
+			local v = f and f:read("*a"):match("Version:%s*(%S+)")
+			if f then f:close() end
+			return v or "1.0.0"
+		end)(),
 		engine_version = vlmcsd_ver,
 		enabled = enabled,
 		running = running,
@@ -525,7 +540,8 @@ function action_diagnose()
 		dns_vlmcs_ok = dns_vlmcs_out:lower():find("successful") ~= nil
 	end
 
-	local epid = vlmcs_out:match("Response from KMS server%s*.-ePID.-:%s*([%d%-%.]+)") or vlmcs_out:match("ePID.-:%s*([%d%-%.]+)") or ""
+	local epid = vlmcs_out:match("%->%s*([%d%-%.]+)") or vlmcs_out:match("ePID.-:%s*([%d%-%.]+)") or ""
+	local kms_ver = vlmcs_out:match("%(KMS%s+(V%d+)%)") or ""
 
 	send_json({
 		ok = running and tcp_ok and vlmcs_ok,
@@ -543,7 +559,7 @@ function action_diagnose()
 			{
 				name = "vlmcs 真实 KMS 协议握手",
 				ok = vlmcs_ok,
-				detail = vlmcs_ok and ("KMS RPC v6 激活应答成功" .. (epid ~= "" and (" · ePID: " .. epid) or "")) or (vlmcs_out ~= "" and vlmcs_out or "握手失败")
+				detail = vlmcs_ok and ("KMS " .. (kms_ver ~= "" and kms_ver or "RPC") .. " 激活应答成功" .. (epid ~= "" and (" · ePID: " .. epid) or "")) or (vlmcs_out ~= "" and vlmcs_out or "握手失败")
 			},
 			{
 				name = string.format("DNS SRV 自动发现 (_vlmcs._tcp.%s)", domain),

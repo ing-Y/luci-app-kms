@@ -93,7 +93,8 @@ jobs:
           tar -xzf "$IPK" -C /tmp/ext 2>/dev/null || (cd /tmp/ext && ar x "$IPK")
           tar -xzf /tmp/ext/control.tar.gz -C /tmp/ext
           cat /tmp/ext/control
-          grep -q '^Version: 1.0.0$' /tmp/ext/control
+          EXPECTED_VER="$(sed -n 's/^PKG_VERSION:=//p' Makefile | tr -d '\r\n ')"
+          grep -q "^Version: ${EXPECTED_VER}$" /tmp/ext/control
           tar -xzf /tmp/ext/data.tar.gz -C /tmp/ext/data
           file /tmp/ext/data/usr/bin/vlmcsd
           if [ -n "${{ matrix.bin_key }}" ]; then
@@ -195,7 +196,8 @@ jobs:
           echo "=== Universal IPK control ==="
           cat /tmp/u_verify/control
           grep -q '^Architecture: all$' /tmp/u_verify/control
-          grep -q '^Version: 1.0.0$' /tmp/u_verify/control
+          EXPECTED_VER="$(sed -n 's/^PKG_VERSION:=//p' Makefile | tr -d '\r\n ')"
+          grep -q "^Version: ${EXPECTED_VER}$" /tmp/u_verify/control
           ls -lh release/luci-app-kms.ipk release/arch/
 
       - name: Upload release bundle

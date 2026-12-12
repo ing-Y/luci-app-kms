@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-kms
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.0.5
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=ing-Y
@@ -165,7 +165,6 @@ fi
 
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-killall -HUP rpcd 2>/dev/null || true
 if [ -x /etc/uci-defaults/40_luci-kms ]; then
 	( . /etc/uci-defaults/40_luci-kms ) && rm -f /etc/uci-defaults/40_luci-kms
 fi
