@@ -6,13 +6,6 @@ PKG_VERSION:=1.0.0
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=ing-Y
 
-ifeq ($(UNIVERSAL),1)
-PKGARCH:=all
-KMS_DEPENDS:=
-else
-KMS_DEPENDS:=+libc
-endif
-
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 PKG_BUILD_PARALLEL:=1
 
@@ -20,16 +13,24 @@ include $(INCLUDE_DIR)/package.mk
 
 ifeq ($(UNIVERSAL),1)
 RSTRIP:=true
-endif
-
 define Package/luci-app-kms
 	SECTION:=luci
 	CATEGORY:=LuCI
 	SUBMENU:=3. Applications
 	TITLE:=LuCI support for KMS Server (vlmcsd)
 	URL:=https://github.com/Wind4/vlmcsd
-	DEPENDS:=$(KMS_DEPENDS)
+	PKGARCH:=all
 endef
+else
+define Package/luci-app-kms
+	SECTION:=luci
+	CATEGORY:=LuCI
+	SUBMENU:=3. Applications
+	TITLE:=LuCI support for KMS Server (vlmcsd)
+	URL:=https://github.com/Wind4/vlmcsd
+	DEPENDS:=+libc
+endef
+endif
 
 define Package/luci-app-kms/description
 	OpenWrt LuCI KMS activation server powered by Wind4/vlmcsd with

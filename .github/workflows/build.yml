@@ -181,7 +181,7 @@ jobs:
               cp -a /src/Makefile /src/vlmcsd /src/luasrc /src/root /src/prebuilt "$SDK_DIR/package/luci-app-kms/"
               cd "$SDK_DIR"
               echo "CONFIG_PACKAGE_luci-app-kms=y" >> .config
-              make defconfig
+              make defconfig UNIVERSAL=1
               make package/luci-app-kms/compile UNIVERSAL=1 V=s
               IPK_PATH="$(find bin/packages -name "luci-app-kms_*.ipk" | head -n 1)"
               test -n "$IPK_PATH"
