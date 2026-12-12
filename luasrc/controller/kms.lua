@@ -1,15 +1,10 @@
 module("luci.controller.kms", package.seeall)
 
-local uci  = require "luci.model.uci"
-local http = require "luci.http"
-local sys  = require "luci.sys"
-local fs   = require "nixio.fs"
-local nixio = require "nixio"
-
 local LOG_FILE = "/tmp/vlmcsd.log"
 local CLEAR_MARKER = "/tmp/kms.clients.cleared_at"
 
 local function send_json(data)
+	local http = require "luci.http"
 	http.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 	http.header("Pragma", "no-cache")
 	http.header("Expires", "0")
@@ -34,6 +29,7 @@ local function read_proc_text(path)
 end
 
 local function get_lan_ip(cur)
+	local sys = require "luci.sys"
 	local out = trim(sys.exec("ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@[\"ipv4-address\"][0].address' 2>/dev/null | head -n 1"))
 	if out ~= "" then return out end
 	local ip = trim(cur:get("network", "lan", "ipaddr") or "")
@@ -89,6 +85,7 @@ local function format_uptime(secs)
 end
 
 local function get_service_pid()
+	local sys = require "luci.sys"
 	local ok, ubus = pcall(require, "ubus")
 	if ok and ubus then
 		local conn = ubus.connect()
@@ -110,6 +107,7 @@ end
 
 local function get_proc_uptime(pid)
 	if not pid then return nil end
+	local sys = require "luci.sys"
 	local up_raw = read_proc_text("/proc/uptime")
 	local stat_raw = read_proc_text(string.format("/proc/%d/stat", pid))
 	if not up_raw or not stat_raw then return nil end
@@ -130,7 +128,11 @@ local function get_proc_uptime(pid)
 end
 
 local function check_tcp_port(host, port)
-	local sock, err = nixio.connect(host, tonumber(port) or 1688)
+	local ok, ni = pcall(require, "nixio")
+	if not ok or not ni or not ni.connect then
+		return false, "nixio unavailable"
+	end
+	local sock, err = ni.connect(host, tonumber(port) or 1688)
 	if not sock then
 		return false, tostring(err or "connection refused")
 	end
@@ -139,6 +141,7 @@ local function check_tcp_port(host, port)
 end
 
 local function build_device_map(cur)
+	local fs = require "nixio.fs"
 	local by_ip = {}
 
 	local arp = read_proc_text("/proc/net/arp") or ""
@@ -199,6 +202,7 @@ local function build_device_map(cur)
 end
 
 local function parse_clear_cutoff()
+	local fs = require "nixio.fs"
 	local raw = fs.readfile(CLEAR_MARKER)
 	return tonumber(trim(raw or "")) or 0
 end
@@ -213,6 +217,8 @@ local function parse_timestamp_sec(ts_str)
 end
 
 local function scan_clients(cur, domain, port)
+	local fs = require "nixio.fs"
+	local sys = require "luci.sys"
 	local dev_map = build_device_map(cur)
 	local cutoff = parse_clear_cutoff()
 	local clients_by_ip = {}
@@ -249,9 +255,7 @@ local function scan_clients(cur, domain, port)
 		else
 			local proto, machine, product = body:match("^KMS%s+(v[%d%.]+)%s+request%s+from%s+(%S+)%s+for%s+(.+)$")
 			if proto and machine and product and current_ip and not skip then
-				if current_ip == "127.0.0.1" or current_ip == "::1" then
-					-- Exclude loopback self-checks from LAN client table
-				else
+				if current_ip ~= "127.0.0.1" and current_ip ~= "::1" then
 					local rec = clients_by_ip[current_ip] or {
 						ip = current_ip,
 						count = 0,
@@ -282,11 +286,8 @@ local function scan_clients(cur, domain, port)
 		end
 	end
 
-	-- Also inspect dnsmasq query logs for _vlmcs._tcp SRV auto-discovery
 	local srv_needle = "_vlmcs._tcp." .. domain
-	local dns_cmd = string.format(
-		"(logread -e '_vlmcs._tcp' 2>/dev/null; grep -Fi '_vlmcs._tcp' /var/log/dnsmasq* /tmp/dnsmasq.log /tmp/log/dnsmasq* 2>/dev/null) | tail -n 120"
-	)
+	local dns_cmd = "(logread -e '_vlmcs._tcp' 2>/dev/null; grep -Fi '_vlmcs._tcp' /var/log/dnsmasq* /tmp/dnsmasq.log /tmp/log/dnsmasq* 2>/dev/null) | tail -n 120"
 	local dns_out = sys.exec(dns_cmd) or ""
 	for line in dns_out:gmatch("[^\r\n]+") do
 		if line:find(srv_needle, 1, true) or line:find("_vlmcs._tcp", 1, true) then
@@ -356,14 +357,16 @@ local function scan_clients(cur, domain, port)
 end
 
 local function check_dns_srv(domain, fqdn, port)
+	local sys = require "luci.sys"
 	local target_srv = "_vlmcs._tcp." .. domain
 	local out = sys.exec(string.format("nslookup -type=srv %s 127.0.0.1 2>&1", shell_quote(target_srv))) or ""
-	local ok = out:find(fqdn, 1, true) ~= nil or out:find(tostring(port), 1, true) ~= nil and out:lower():find("service") ~= nil
+	local ok = out:find(fqdn, 1, true) ~= nil or (out:find(tostring(port), 1, true) ~= nil and out:lower():find("service") ~= nil)
 	return ok, trim(out)
 end
 
 function index()
-	if not nixio.fs.access("/etc/config/kms") then
+	local fs = require "nixio.fs"
+	if not fs.access("/etc/config/kms") then
 		return
 	end
 
@@ -381,6 +384,9 @@ function index()
 end
 
 function action_status()
+	local uci = require "luci.model.uci"
+	local sys = require "luci.sys"
+	local fs = require "nixio.fs"
 	local cur = uci.cursor()
 	local enabled = (cur:get("kms", "main", "enabled") or "1") == "1"
 	local auto_dns = (cur:get("kms", "main", "auto_dns") or "1") == "1"
@@ -440,6 +446,9 @@ function action_status()
 end
 
 function action_toggle()
+	local uci = require "luci.model.uci"
+	local http = require "luci.http"
+	local sys = require "luci.sys"
 	local cur = uci.cursor()
 	local target = trim(http.formvalue("state") or "")
 	local cur_enabled = (cur:get("kms", "main", "enabled") or "1") == "1"
@@ -472,6 +481,8 @@ function action_toggle()
 end
 
 function action_restart()
+	local uci = require "luci.model.uci"
+	local sys = require "luci.sys"
 	local cur = uci.cursor()
 	cur:set("kms", "main", "enabled", "1")
 	cur:commit("kms")
@@ -485,6 +496,9 @@ function action_restart()
 end
 
 function action_diagnose()
+	local uci = require "luci.model.uci"
+	local sys = require "luci.sys"
+	local fs = require "nixio.fs"
 	local cur = uci.cursor()
 	local port = get_port(cur)
 	local lan_ip = get_lan_ip(cur)
@@ -545,6 +559,7 @@ function action_diagnose()
 end
 
 function action_clients()
+	local uci = require "luci.model.uci"
 	local cur = uci.cursor()
 	local domain = get_local_domain(cur)
 	local port = get_port(cur)
@@ -552,11 +567,13 @@ function action_clients()
 end
 
 function action_clear_clients()
+	local fs = require "nixio.fs"
 	fs.writefile(CLEAR_MARKER, tostring(os.time()) .. "\n")
 	send_json({ ok = true })
 end
 
 function action_logs()
+	local fs = require "nixio.fs"
 	local content = fs.readfile(LOG_FILE) or ""
 	local lines = {}
 	for line in content:gmatch("[^\r\n]+") do
@@ -576,6 +593,7 @@ function action_logs()
 end
 
 function action_clear_logs()
+	local fs = require "nixio.fs"
 	fs.writefile(LOG_FILE, "")
 	fs.writefile(CLEAR_MARKER, tostring(os.time()) .. "\n")
 	send_json({ ok = true })
