@@ -1,0 +1,94 @@
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+	<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+		<input type="text" id="kms-cli-filter" class="kms-input" placeholder="按设备名、IP、MAC 或激活产品过滤..." style="width:260px;" />
+		<span id="kms-cli-summary" style="font-size:12.5px;color:var(--kms-muted);">加载中...</span>
+	</div>
+	<div style="display:flex;gap:8px;">
+		<button type="button" id="kms-cli-refresh" class="kms-btn kms-btn-sm">刷新列表</button>
+		<button type="button" id="kms-cli-clear" class="kms-btn kms-btn-sm">清空记录</button>
+	</div>
+</div>
+
+<div class="kms-table-wrap">
+	<table class="kms-table">
+		<thead>
+			<tr>
+				<th>设备主机名</th>
+				<th>IP / MAC 地址</th>
+				<th>最近申请激活产品</th>
+				<th>协议 / 来源</th>
+				<th>请求次数</th>
+				<th>最近时间</th>
+			</tr>
+		</thead>
+		<tbody id="kms-cli-tbody">
+			<tr><td colspan="6" style="text-align:center;color:var(--kms-muted);padding:22px;">正在读取局域网激活追踪记录...</td></tr>
+		</tbody>
+	</table>
+</div>
+
+<script type="text/javascript">
+(function () {
+	var allClients = [];
+
+	function renderTable() {
+		var S = window.kmsShared;
+		var q = (document.getElementById('kms-cli-filter').value || '').trim().toLowerCase();
+		var rows = allClients.filter(function (c) {
+			if (!q) return true;
+			return (c.name + ' ' + c.ip + ' ' + c.mac + ' ' + c.last_product + ' ' + c.source).toLowerCase().indexOf(q) !== -1;
+		});
+		var tbody = document.getElementById('kms-cli-tbody');
+		if (!rows.length) {
+			tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--kms-muted);padding:24px;">暂无匹配的局域网 KMS 激活或 DNS 自动发现记录。可在客户端执行 slmgr /ato 或前往「GVLK 密钥库」复制命令测试。</td></tr>';
+			return;
+		}
+		tbody.innerHTML = rows.map(function (c) {
+			var dot = c.online
+				? '<span class="kms-dot ok" title="ARP 在线" style="margin-right:6px;"></span>'
+				: '<span class="kms-dot" title="离线或未在 ARP 表中" style="margin-right:6px;"></span>';
+			var prods = (c.products && c.products.length > 1)
+				? ('<div style="font-size:11px;color:var(--kms-muted);margin-top:2px;">累计: ' + S.esc(c.products.join(' / ')) + '</div>')
+				: '';
+			return '<tr>'
+				+ '<td>' + dot + '<strong>' + S.esc(c.name || '局域网设备') + '</strong>'
+				+ (c.lease_name && c.lease_name !== c.name ? '<div style="font-size:11px;color:var(--kms-muted);">DHCP: ' + S.esc(c.lease_name) + '</div>' : '')
+				+ '</td>'
+				+ '<td><div>' + S.esc(c.ip) + '</div><div style="font-size:11px;color:var(--kms-muted);font-family:monospace;">' + S.esc(c.mac) + '</div></td>'
+				+ '<td><strong>' + S.esc(c.last_product) + '</strong>' + prods + '</td>'
+				+ '<td><span class="kms-tag-mini ok">' + S.esc(c.proto) + '</span> <span class="kms-tag-mini">' + S.esc(c.source) + '</span></td>'
+				+ '<td><strong>' + S.esc(c.count) + '</strong></td>'
+				+ '<td style="white-space:nowrap;color:var(--kms-muted);">' + S.esc(c.last_seen) + '</td>'
+				+ '</tr>';
+		}).join('');
+	}
+
+	window.kmsLoadClients = function (silent) {
+		var S = window.kmsShared;
+		S.apiGet('clients').then(function (d) {
+			allClients = d.clients || [];
+			document.getElementById('kms-cli-summary').textContent = '共 ' + (d.device_count || 0) + ' 台设备 · 累计 ' + (d.request_count || 0) + ' 次请求';
+			renderTable();
+		}).catch(function () {
+			if (!silent) S.showToast('读取客户端记录失败', 'err');
+		});
+	};
+
+	document.addEventListener('DOMContentLoaded', function () {
+		document.getElementById('kms-cli-filter').addEventListener('input', renderTable);
+		document.getElementById('kms-cli-refresh').addEventListener('click', function () {
+			window.kmsLoadClients(false);
+		});
+		document.getElementById('kms-cli-clear').addEventListener('click', function () {
+			var S = window.kmsShared;
+			S.apiGet('clear_clients').then(function () {
+				allClients = [];
+				renderTable();
+				document.getElementById('kms-cli-summary').textContent = '共 0 台设备 · 累计 0 次请求';
+				S.showToast('已清空追踪显示', 'ok');
+				S.refreshStatus();
+			});
+		});
+	});
+})();
+</script>

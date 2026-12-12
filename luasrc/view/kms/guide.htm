@@ -1,0 +1,61 @@
+<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+	<div style="font-size:13px;color:var(--kms-muted);">使用内置真实 <code class="kms-code-chip">vlmcs</code> 客户端模拟微软 KMS 握手并验证局域网 DNS SRV 记录解析。</div>
+	<button type="button" id="kms-diag-run" class="kms-btn kms-btn-primary kms-btn-sm">运行真实握手自检</button>
+</div>
+
+<div id="kms-diag-cards" class="kms-bento" style="margin-bottom:14px;">
+	<div class="kms-card">
+		<div class="kms-card-hd"><span>诊断状态</span><span class="kms-tag-mini">就绪</span></div>
+		<div class="kms-card-val" style="font-size:14px;">点击「运行真实握手自检」开始全面验证</div>
+		<div class="kms-card-foot">将依次检查进程、TCP 端口、vlmcs RPC 激活应答、dnsmasq SRV 解析</div>
+	</div>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;">
+	<div class="kms-card">
+		<div class="kms-card-hd"><span>vlmcs 真实激活模拟输出</span></div>
+		<pre id="kms-diag-vlmcs" class="kms-pre">尚未执行自检</pre>
+	</div>
+	<div class="kms-card">
+		<div class="kms-card-hd"><span>DNS SRV 解析回显 (_vlmcs._tcp)</span></div>
+		<pre id="kms-diag-dns" class="kms-pre">尚未执行自检</pre>
+	</div>
+</div>
+
+<script type="text/javascript">
+(function () {
+	window.kmsRunDiagnose = function () {
+		var S = window.kmsShared;
+		var btn = document.getElementById('kms-diag-run');
+		btn.disabled = true;
+		btn.textContent = '自检中...';
+		S.apiGet('diagnose').then(function (d) {
+			var html = (d.checks || []).map(function (c) {
+				var cls = c.ok ? 'ok' : 'err';
+				var txt = c.ok ? '通过' : '异常';
+				return '<div class="kms-card">'
+					+ '<div class="kms-card-hd"><span>' + S.esc(c.name) + '</span><span class="kms-tag-mini ' + cls + '">' + txt + '</span></div>'
+					+ '<div class="kms-card-val" style="font-size:14px;white-space:normal;">' + S.esc(c.detail) + '</div>'
+					+ '</div>';
+			}).join('');
+			document.getElementById('kms-diag-cards').innerHTML = html;
+			document.getElementById('kms-diag-vlmcs').textContent = d.vlmcs_raw || '无输出';
+			var dnsTxt = d.dns_raw || '无输出';
+			if (d.dns_vlmcs_raw) {
+				dnsTxt += '\n\n--- vlmcs 通过 DNS 自动发现测试 ---\n' + d.dns_vlmcs_raw;
+			}
+			document.getElementById('kms-diag-dns').textContent = dnsTxt;
+			S.showToast(d.ok ? '全链路自检全部通过' : '自检发现异常项，请查看详情', d.ok ? 'ok' : 'err');
+		}).catch(function () {
+			S.showToast('自检请求失败', 'err');
+		}).finally(function () {
+			btn.disabled = false;
+			btn.textContent = '运行真实握手自检';
+		});
+	};
+
+	document.addEventListener('DOMContentLoaded', function () {
+		document.getElementById('kms-diag-run').addEventListener('click', window.kmsRunDiagnose);
+	});
+})();
+</script>

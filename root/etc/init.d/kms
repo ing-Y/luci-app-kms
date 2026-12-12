@@ -1,0 +1,195 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+
+LOG_FILE="/tmp/vlmcsd.log"
+STATE_FILE="/tmp/kms.dnsmasq.state"
+
+get_lan_ip() {
+	local ip=""
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		ip=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null | head -n 1)
+	fi
+	if [ -z "$ip" ]; then
+		ip=$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d'/' -f1)
+	fi
+	[ -n "$ip" ] || ip="192.168.1.1"
+	echo "$ip"
+}
+
+get_local_domain() {
+	local d
+	d=$(uci -q get kms.main.domain 2>/dev/null | tr -dc 'a-zA-Z0-9._-')
+	if [ -z "$d" ]; then
+		d=$(uci -q get dhcp.@dnsmasq[0].domain 2>/dev/null | tr -dc 'a-zA-Z0-9._-')
+	fi
+	[ -n "$d" ] || d="lan"
+	echo "$d"
+}
+
+get_kms_fqdn() {
+	local domain="$1"
+	local h
+	h=$(uci -q get kms.main.hostname 2>/dev/null | tr -dc 'a-zA-Z0-9._-')
+	[ -n "$h" ] || h="kms"
+	case "$h" in
+		*.*) echo "$h" ;;
+		*) echo "${h}.${domain}" ;;
+	esac
+}
+
+sanitize_int() {
+	local val="$1"
+	local def="$2"
+	local min="$3"
+	local max="$4"
+	case "$val" in
+		''|*[!0-9]*) echo "$def"; return ;;
+	esac
+	if [ "$val" -lt "$min" ] || [ "$val" -gt "$max" ]; then
+		echo "$def"
+	else
+		echo "$val"
+	fi
+}
+
+save_and_set_logqueries() {
+	local want="$1"
+	local cur
+	cur=$(uci -q get dhcp.@dnsmasq[0].logqueries 2>/dev/null)
+	if [ "$want" = "1" ]; then
+		if [ ! -f "$STATE_FILE" ]; then
+			echo "${cur:-__UNSET__}" > "$STATE_FILE"
+		fi
+		[ "$cur" = "1" ] || uci -q set dhcp.@dnsmasq[0].logqueries='1'
+	else
+		restore_logqueries
+	fi
+}
+
+restore_logqueries() {
+	if [ -f "$STATE_FILE" ]; then
+		local prev
+		prev=$(cat "$STATE_FILE" 2>/dev/null)
+		rm -f "$STATE_FILE"
+		if [ "$prev" = "__UNSET__" ] || [ -z "$prev" ]; then
+			uci -q delete dhcp.@dnsmasq[0].logqueries
+		else
+			uci -q set dhcp.@dnsmasq[0].logqueries="$prev"
+		fi
+	fi
+}
+
+remove_dns_rules() {
+	uci -q delete dhcp.kms_srv
+	uci -q delete dhcp.kms_host
+	restore_logqueries
+	if [ -n "$(uci changes dhcp 2>/dev/null)" ]; then
+		uci -q commit dhcp
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	fi
+}
+
+apply_dns_rules() {
+	local auto_dns="$1"
+	local track_clients="$2"
+	local domain="$3"
+	local fqdn="$4"
+	local lan_ip="$5"
+	local port="$6"
+
+	if [ "$auto_dns" = "1" ]; then
+		uci -q batch <<-EOF
+			set dhcp.kms_srv='srvhost'
+			set dhcp.kms_srv.srv="_vlmcs._tcp.${domain}"
+			set dhcp.kms_srv.target="${fqdn}"
+			set dhcp.kms_srv.port="${port}"
+			set dhcp.kms_srv.class='0'
+			set dhcp.kms_srv.weight='100'
+			set dhcp.kms_host='domain'
+			set dhcp.kms_host.name="${fqdn}"
+			set dhcp.kms_host.ip="${lan_ip}"
+		EOF
+	else
+		uci -q delete dhcp.kms_srv
+		uci -q delete dhcp.kms_host
+	fi
+
+	save_and_set_logqueries "$track_clients"
+
+	if [ -n "$(uci changes dhcp 2>/dev/null)" ]; then
+		uci -q commit dhcp
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	fi
+}
+
+rotate_log_if_needed() {
+	[ -f "$LOG_FILE" ] || return 0
+	local sz
+	sz=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+	if [ "$sz" -gt 524288 ]; then
+		tail -n 300 "$LOG_FILE" > "${LOG_FILE}.tmp" 2>/dev/null && mv "${LOG_FILE}.tmp" "$LOG_FILE"
+	fi
+}
+
+start_service() {
+	config_load kms
+	local enabled port auto_dns track_clients verbose_log random_epid renewal activation
+	config_get_bool enabled main enabled 1
+	if [ "$enabled" != "1" ]; then
+		remove_dns_rules
+		return 0
+	fi
+
+	config_get port main port "1688"
+	config_get_bool auto_dns main auto_dns 1
+	config_get_bool track_clients main track_clients 1
+	config_get_bool verbose_log main verbose_log 1
+	config_get random_epid main random_epid "1"
+	config_get renewal main renewal_interval "10080"
+	config_get activation main activation_interval "120"
+
+	port=$(sanitize_int "$port" 1688 1 65535)
+	random_epid=$(sanitize_int "$random_epid" 1 0 2)
+	renewal=$(sanitize_int "$renewal" 10080 15 525600)
+	activation=$(sanitize_int "$activation" 120 15 525600)
+
+	local domain fqdn lan_ip
+	domain=$(get_local_domain)
+	fqdn=$(get_kms_fqdn "$domain")
+	lan_ip=$(get_lan_ip)
+
+	apply_dns_rules "$auto_dns" "$track_clients" "$domain" "$fqdn" "$lan_ip" "$port"
+
+	rotate_log_if_needed
+	touch "$LOG_FILE"
+
+	procd_open_instance vlmcsd
+	procd_set_param command /usr/bin/vlmcsd -D -F1
+	procd_append_param command -P "$port"
+	procd_append_param command -r "$random_epid"
+	procd_append_param command -R "$renewal"
+	procd_append_param command -A "$activation"
+	procd_append_param command -l "$LOG_FILE"
+	[ "$verbose_log" = "1" ] && procd_append_param command -v
+	[ -f /etc/vlmcsd.ini ] && procd_append_param command -i /etc/vlmcsd.ini
+	[ -f /etc/vlmcsd.kmd ] && procd_append_param command -j /etc/vlmcsd.kmd
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 0
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	remove_dns_rules
+}
+
+reload_service() {
+	start "$@"
+}
+
+service_triggers() {
+	procd_add_reload_trigger "kms" "network"
+}

@@ -1,0 +1,580 @@
+module("luci.controller.kms", package.seeall)
+
+local uci  = require "luci.model.uci"
+local http = require "luci.http"
+local sys  = require "luci.sys"
+local fs   = require "nixio.fs"
+local nixio = require "nixio"
+
+local LOG_FILE = "/tmp/vlmcsd.log"
+local CLEAR_MARKER = "/tmp/kms.clients.cleared_at"
+
+local function send_json(data)
+	http.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+	http.header("Pragma", "no-cache")
+	http.header("Expires", "0")
+	http.prepare_content("application/json; charset=utf-8")
+	http.write_json(data)
+end
+
+local function trim(s)
+	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function shell_quote(s)
+	return "'" .. tostring(s or ""):gsub("'", "'\\''") .. "'"
+end
+
+local function read_proc_text(path)
+	local f = io.open(path, "r")
+	if not f then return nil end
+	local content = f:read("*a")
+	f:close()
+	return content
+end
+
+local function get_lan_ip(cur)
+	local out = trim(sys.exec("ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@[\"ipv4-address\"][0].address' 2>/dev/null | head -n 1"))
+	if out ~= "" then return out end
+	local ip = trim(cur:get("network", "lan", "ipaddr") or "")
+	if ip ~= "" then
+		return (ip:gsub("/.*$", ""):match("%S+") or "192.168.1.1")
+	end
+	return "192.168.1.1"
+end
+
+local function get_local_domain(cur)
+	local d = trim(cur:get("kms", "main", "domain") or "")
+	d = d:gsub("[^%w%._%-]", "")
+	if d == "" then
+		d = trim(cur:get("dhcp", "@dnsmasq[0]", "domain") or "")
+		d = d:gsub("[^%w%._%-]", "")
+	end
+	if d == "" then d = "lan" end
+	return d
+end
+
+local function get_kms_fqdn(cur, domain)
+	local h = trim(cur:get("kms", "main", "hostname") or "")
+	h = h:gsub("[^%w%._%-]", "")
+	if h == "" then h = "kms" end
+	if h:find("%.") then
+		return h
+	end
+	return h .. "." .. domain
+end
+
+local function get_port(cur)
+	local p = tonumber(cur:get("kms", "main", "port") or "1688") or 1688
+	if p < 1 or p > 65535 then p = 1688 end
+	return math.floor(p)
+end
+
+local function format_uptime(secs)
+	if not secs or secs < 0 then return nil end
+	secs = math.floor(secs)
+	local days = math.floor(secs / 86400)
+	local hours = math.floor((secs % 86400) / 3600)
+	local mins = math.floor((secs % 3600) / 60)
+	local s = secs % 60
+	if days > 0 then
+		return string.format("%d天 %02d:%02d:%02d", days, hours, mins, s)
+	elseif hours > 0 then
+		return string.format("%d小时 %d分%02d秒", hours, mins, s)
+	elseif mins > 0 then
+		return string.format("%d分%02d秒", mins, s)
+	else
+		return string.format("%d秒", s)
+	end
+end
+
+local function get_service_pid()
+	local ok, ubus = pcall(require, "ubus")
+	if ok and ubus then
+		local conn = ubus.connect()
+		if conn then
+			local svc = conn:call("service", "list", { name = "kms" })
+			conn:close()
+			if type(svc) == "table" and type(svc.kms) == "table" and type(svc.kms.instances) == "table" then
+				for _, inst in pairs(svc.kms.instances) do
+					if inst.running and tonumber(inst.pid) then
+						return tonumber(inst.pid)
+					end
+				end
+			end
+		end
+	end
+	local pid = tonumber(trim(sys.exec("pidof vlmcsd 2>/dev/null | awk '{print $1}'")))
+	return pid
+end
+
+local function get_proc_uptime(pid)
+	if not pid then return nil end
+	local up_raw = read_proc_text("/proc/uptime")
+	local stat_raw = read_proc_text(string.format("/proc/%d/stat", pid))
+	if not up_raw or not stat_raw then return nil end
+	local sys_up = tonumber(up_raw:match("^([%d%.]+)"))
+	local after_comm = stat_raw:match("%) (.+)$")
+	if not sys_up or not after_comm then return nil end
+	local fields = {}
+	for tok in after_comm:gmatch("%S+") do
+		fields[#fields + 1] = tok
+	end
+	local start_ticks = tonumber(fields[20])
+	if not start_ticks then return nil end
+	local hz = tonumber(trim(sys.exec("getconf CLK_TCK 2>/dev/null"))) or 100
+	if hz <= 0 then hz = 100 end
+	local elapsed = math.floor(sys_up - (start_ticks / hz))
+	if elapsed < 0 then elapsed = 0 end
+	return elapsed
+end
+
+local function check_tcp_port(host, port)
+	local sock, err = nixio.connect(host, tonumber(port) or 1688)
+	if not sock then
+		return false, tostring(err or "connection refused")
+	end
+	sock:close()
+	return true, "TCP connected"
+end
+
+local function build_device_map(cur)
+	local by_ip = {}
+
+	local arp = read_proc_text("/proc/net/arp") or ""
+	for line in arp:gmatch("[^\r\n]+") do
+		local ip, _, flags, mac = line:match("^(%S+)%s+%S+%s+(%S+)%s+(%S+)")
+		if ip and ip:match("^%d+%.%d+%.%d+%.%d+$") and mac and mac ~= "00:00:00:00:00:00" then
+			by_ip[ip] = by_ip[ip] or { ip = ip }
+			by_ip[ip].mac = mac:upper()
+			if flags ~= "0x0" then
+				by_ip[ip].online = true
+			end
+		end
+	end
+
+	local lease_files = { "/tmp/dhcp.leases", "/var/dhcp.leases" }
+	for _, lf in ipairs(lease_files) do
+		local content = fs.readfile(lf)
+		if content then
+			for line in content:gmatch("[^\r\n]+") do
+				local _, mac, ip, host = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+				if ip and ip:match("^%d+%.%d+%.%d+%.%d+$") then
+					by_ip[ip] = by_ip[ip] or { ip = ip }
+					if not by_ip[ip].mac and mac and mac ~= "00:00:00:00:00:00" then
+						by_ip[ip].mac = mac:upper()
+					end
+					if not by_ip[ip].name and host and host ~= "*" then
+						by_ip[ip].name = host
+					end
+				end
+			end
+		end
+	end
+
+	cur:foreach("dhcp", "host", function(s)
+		if s.ip and s.name and s.name ~= "" then
+			by_ip[s.ip] = by_ip[s.ip] or { ip = s.ip }
+			if not by_ip[s.ip].name then
+				by_ip[s.ip].name = s.name
+			end
+			if not by_ip[s.ip].mac and s.mac and s.mac ~= "" then
+				by_ip[s.ip].mac = tostring(s.mac):upper()
+			end
+		end
+	end)
+
+	local hosts_raw = fs.readfile("/etc/hosts") or ""
+	for line in hosts_raw:gmatch("[^\r\n]+") do
+		local ip, host = line:match("^%s*(%d+%.%d+%.%d+%.%d+)%s+(%S+)")
+		if ip and host and ip ~= "127.0.0.1" then
+			by_ip[ip] = by_ip[ip] or { ip = ip }
+			if not by_ip[ip].name then
+				by_ip[ip].name = host
+			end
+		end
+	end
+
+	return by_ip
+end
+
+local function parse_clear_cutoff()
+	local raw = fs.readfile(CLEAR_MARKER)
+	return tonumber(trim(raw or "")) or 0
+end
+
+local function parse_timestamp_sec(ts_str)
+	local y, m, d, hh, mm, ss = (ts_str or ""):match("(%d+)-(%d+)-(%d+)%s+(%d+):(%d+):(%d+)")
+	if not y then return nil end
+	return os.time({
+		year = tonumber(y), month = tonumber(m), day = tonumber(d),
+		hour = tonumber(hh), min = tonumber(mm), sec = tonumber(ss)
+	})
+end
+
+local function scan_clients(cur, domain, port)
+	local dev_map = build_device_map(cur)
+	local cutoff = parse_clear_cutoff()
+	local clients_by_ip = {}
+	local events = {}
+
+	local log_raw = fs.readfile(LOG_FILE) or ""
+	local current_ip = nil
+	local current_ts = ""
+
+	for line in log_raw:gmatch("[^\r\n]+") do
+		local ts = line:match("^(%d%d%d%d%-%d%d%-%d%d%s+%d%d:%d%d:%d%d):")
+		local body = ts and line:sub(#ts + 3) or line
+		body = trim(body)
+
+		local ts_sec = ts and parse_timestamp_sec(ts) or nil
+		local skip = ts_sec and cutoff > 0 and ts_sec <= cutoff
+
+		local ipv4 = body:match("connection accepted:%s*(%d+%.%d+%.%d+%.%d+):")
+		local ipv6 = body:match("connection accepted:%s*%[([0-9a-fA-F:]+)%]")
+		if ipv4 or ipv6 then
+			current_ip = ipv4 or ipv6
+			current_ts = ts or ""
+			if not skip and current_ip ~= "127.0.0.1" and current_ip ~= "::1" then
+				local rec = clients_by_ip[current_ip] or {
+					ip = current_ip,
+					count = 0,
+					products = {},
+					last_seen = current_ts,
+					source = "KMS 协议激活"
+				}
+				rec.last_seen = current_ts
+				clients_by_ip[current_ip] = rec
+			end
+		else
+			local proto, machine, product = body:match("^KMS%s+(v[%d%.]+)%s+request%s+from%s+(%S+)%s+for%s+(.+)$")
+			if proto and machine and product and current_ip and not skip then
+				if current_ip == "127.0.0.1" or current_ip == "::1" then
+					-- Exclude loopback self-checks from LAN client table
+				else
+					local rec = clients_by_ip[current_ip] or {
+						ip = current_ip,
+						count = 0,
+						products = {},
+						last_seen = ts or current_ts,
+						source = "KMS 协议激活"
+					}
+					rec.count = rec.count + 1
+					rec.last_seen = ts or current_ts
+					rec.machine = machine
+					rec.last_product = product
+					rec.last_proto = proto
+					rec.products[product] = true
+					clients_by_ip[current_ip] = rec
+
+					events[#events + 1] = {
+						time = ts or current_ts,
+						ip = current_ip,
+						machine = machine,
+						product = product,
+						proto = proto,
+						source = "KMS 激活"
+					}
+				end
+			elseif body:match("connection closed:") then
+				current_ip = nil
+			end
+		end
+	end
+
+	-- Also inspect dnsmasq query logs for _vlmcs._tcp SRV auto-discovery
+	local srv_needle = "_vlmcs._tcp." .. domain
+	local dns_cmd = string.format(
+		"(logread -e '_vlmcs._tcp' 2>/dev/null; grep -Fi '_vlmcs._tcp' /var/log/dnsmasq* /tmp/dnsmasq.log /tmp/log/dnsmasq* 2>/dev/null) | tail -n 120"
+	)
+	local dns_out = sys.exec(dns_cmd) or ""
+	for line in dns_out:gmatch("[^\r\n]+") do
+		if line:find(srv_needle, 1, true) or line:find("_vlmcs._tcp", 1, true) then
+			local ip = line:match("from%s+(%d+%.%d+%.%d+%.%d+)")
+			if ip and ip ~= "127.0.0.1" then
+				local rec = clients_by_ip[ip]
+				if not rec then
+					rec = {
+						ip = ip,
+						count = 1,
+						products = {},
+						last_seen = line:match("^(%a+%s+%d+%s+%d+:%d+:%d+)") or line:match("^(%d%d:%d%d:%d%d)") or "近期",
+						last_product = "DNS SRV 自动发现 (_vlmcs._tcp)",
+						last_proto = "DNS SRV",
+						source = "DNS 自动发现"
+					}
+					clients_by_ip[ip] = rec
+				elseif not rec.last_product then
+					rec.last_product = "DNS SRV 自动发现"
+					rec.source = "DNS + KMS"
+				end
+			end
+		end
+	end
+
+	local list = {}
+	for ip, rec in pairs(clients_by_ip) do
+		local dev = dev_map[ip] or {}
+		local prod_list = {}
+		for p, _ in pairs(rec.products) do
+			prod_list[#prod_list + 1] = p
+		end
+		table.sort(prod_list)
+		list[#list + 1] = {
+			ip = ip,
+			mac = dev.mac or "-",
+			name = rec.machine or dev.name or "局域网设备",
+			lease_name = dev.name or "",
+			online = dev.online or false,
+			count = rec.count > 0 and rec.count or 1,
+			last_seen = rec.last_seen ~= "" and rec.last_seen or "-",
+			last_product = rec.last_product or "KMS TCP 连接",
+			products = prod_list,
+			proto = rec.last_proto or "KMS",
+			source = rec.source
+		}
+	end
+
+	table.sort(list, function(a, b)
+		if a.last_seen == b.last_seen then
+			return a.ip < b.ip
+		end
+		return a.last_seen > b.last_seen
+	end)
+
+	local total_requests = 0
+	for _, item in ipairs(list) do
+		total_requests = total_requests + item.count
+	end
+
+	return {
+		clients = list,
+		device_count = #list,
+		request_count = total_requests,
+		recent_events = events
+	}
+end
+
+local function check_dns_srv(domain, fqdn, port)
+	local target_srv = "_vlmcs._tcp." .. domain
+	local out = sys.exec(string.format("nslookup -type=srv %s 127.0.0.1 2>&1", shell_quote(target_srv))) or ""
+	local ok = out:find(fqdn, 1, true) ~= nil or out:find(tostring(port), 1, true) ~= nil and out:lower():find("service") ~= nil
+	return ok, trim(out)
+end
+
+function index()
+	if not nixio.fs.access("/etc/config/kms") then
+		return
+	end
+
+	local page = entry({ "admin", "services", "kms" }, cbi("kms"), _("KMS 激活"), 90)
+	page.dependent = true
+
+	entry({ "admin", "services", "kms", "status" }, call("action_status")).leaf = true
+	entry({ "admin", "services", "kms", "toggle" }, call("action_toggle")).leaf = true
+	entry({ "admin", "services", "kms", "restart" }, call("action_restart")).leaf = true
+	entry({ "admin", "services", "kms", "diagnose" }, call("action_diagnose")).leaf = true
+	entry({ "admin", "services", "kms", "clients" }, call("action_clients")).leaf = true
+	entry({ "admin", "services", "kms", "clear_clients" }, call("action_clear_clients")).leaf = true
+	entry({ "admin", "services", "kms", "logs" }, call("action_logs")).leaf = true
+	entry({ "admin", "services", "kms", "clear_logs" }, call("action_clear_logs")).leaf = true
+end
+
+function action_status()
+	local cur = uci.cursor()
+	local enabled = (cur:get("kms", "main", "enabled") or "1") == "1"
+	local auto_dns = (cur:get("kms", "main", "auto_dns") or "1") == "1"
+	local track_clients = (cur:get("kms", "main", "track_clients") or "1") == "1"
+	local port = get_port(cur)
+	local lan_ip = get_lan_ip(cur)
+	local domain = get_local_domain(cur)
+	local fqdn = get_kms_fqdn(cur, domain)
+	local random_epid = cur:get("kms", "main", "random_epid") or "1"
+
+	local pid = get_service_pid()
+	local running = pid ~= nil
+	local uptime_secs = running and get_proc_uptime(pid) or nil
+	local port_open = false
+	if running then
+		port_open = check_tcp_port("127.0.0.1", port)
+	end
+
+	local srv_configured = trim(cur:get("dhcp", "kms_srv", "srv") or "") ~= ""
+	local logq_active = (cur:get("dhcp", "@dnsmasq[0]", "logqueries") or "0") == "1"
+	local tracker = scan_clients(cur, domain, port)
+	local latest_client = tracker.clients[1]
+
+	local vlmcsd_ver = "Wind4/vlmcsd (svn1113)"
+	if fs.access("/usr/bin/vlmcsd") then
+		local vout = trim(sys.exec("/usr/bin/vlmcsd -V 2>&1 | head -n 1"))
+		if vout ~= "" then
+			vlmcsd_ver = vout
+		end
+	end
+
+	send_json({
+		version = "1.0.0",
+		engine_version = vlmcsd_ver,
+		enabled = enabled,
+		running = running,
+		pid = pid,
+		uptime_secs = uptime_secs,
+		uptime_text = running and (format_uptime(uptime_secs) or "运行中") or "未运行",
+		port = port,
+		port_open = port_open,
+		lan_ip = lan_ip,
+		domain = domain,
+		fqdn = fqdn,
+		srv_record = "_vlmcs._tcp." .. domain,
+		auto_dns = auto_dns,
+		srv_configured = srv_configured,
+		track_clients = track_clients,
+		logqueries = logq_active,
+		random_epid = random_epid,
+		device_count = tracker.device_count,
+		request_count = tracker.request_count,
+		latest_client = latest_client
+	})
+end
+
+function action_toggle()
+	local cur = uci.cursor()
+	local target = trim(http.formvalue("state") or "")
+	local cur_enabled = (cur:get("kms", "main", "enabled") or "1") == "1"
+	local want
+	if target == "1" or target == "start" then
+		want = true
+	elseif target == "0" or target == "stop" then
+		want = false
+	else
+		want = not cur_enabled
+	end
+
+	cur:set("kms", "main", "enabled", want and "1" or "0")
+	cur:commit("kms")
+
+	if want then
+		sys.call("/etc/init.d/kms enable >/dev/null 2>&1")
+		sys.call("/etc/init.d/kms restart >/dev/null 2>&1")
+	else
+		sys.call("/etc/init.d/kms stop >/dev/null 2>&1")
+	end
+
+	local pid = get_service_pid()
+	send_json({
+		ok = true,
+		enabled = want,
+		running = pid ~= nil,
+		pid = pid
+	})
+end
+
+function action_restart()
+	local cur = uci.cursor()
+	cur:set("kms", "main", "enabled", "1")
+	cur:commit("kms")
+	sys.call("/etc/init.d/kms restart >/dev/null 2>&1")
+	local pid = get_service_pid()
+	send_json({
+		ok = pid ~= nil,
+		running = pid ~= nil,
+		pid = pid
+	})
+end
+
+function action_diagnose()
+	local cur = uci.cursor()
+	local port = get_port(cur)
+	local lan_ip = get_lan_ip(cur)
+	local domain = get_local_domain(cur)
+	local fqdn = get_kms_fqdn(cur, domain)
+	local pid = get_service_pid()
+	local running = pid ~= nil
+
+	local tcp_ok, tcp_msg = check_tcp_port("127.0.0.1", port)
+	local vlmcs_out = ""
+	local vlmcs_ok = false
+	if fs.access("/usr/bin/vlmcs") then
+		vlmcs_out = trim(sys.exec(string.format("/usr/bin/vlmcs -4 127.0.0.1:%d 2>&1", port)))
+		vlmcs_ok = vlmcs_out:lower():find("successful") ~= nil
+	else
+		vlmcs_out = "/usr/bin/vlmcs 未安装"
+	end
+
+	local dns_ok, dns_out = check_dns_srv(domain, fqdn, port)
+	local dns_vlmcs_ok = false
+	local dns_vlmcs_out = ""
+	if dns_ok and fs.access("/usr/bin/vlmcs") then
+		dns_vlmcs_out = trim(sys.exec(string.format("/usr/bin/vlmcs %s 2>&1", shell_quote("." .. domain))))
+		dns_vlmcs_ok = dns_vlmcs_out:lower():find("successful") ~= nil
+	end
+
+	local epid = vlmcs_out:match("Response from KMS server%s*.-ePID.-:%s*([%d%-%.]+)") or vlmcs_out:match("ePID.-:%s*([%d%-%.]+)") or ""
+
+	send_json({
+		ok = running and tcp_ok and vlmcs_ok,
+		checks = {
+			{
+				name = "vlmcsd 引擎进程",
+				ok = running,
+				detail = running and string.format("正在运行 (PID %d)", pid) or "进程未运行，请点击启动服务"
+			},
+			{
+				name = string.format("TCP %d 端口监听", port),
+				ok = tcp_ok,
+				detail = tcp_ok and string.format("127.0.0.1:%d / %s:%d 连接正常", port, lan_ip, port) or tcp_msg
+			},
+			{
+				name = "vlmcs 真实 KMS 协议握手",
+				ok = vlmcs_ok,
+				detail = vlmcs_ok and ("KMS RPC v6 激活应答成功" .. (epid ~= "" and (" · ePID: " .. epid) or "")) or (vlmcs_out ~= "" and vlmcs_out or "握手失败")
+			},
+			{
+				name = string.format("DNS SRV 自动发现 (_vlmcs._tcp.%s)", domain),
+				ok = dns_ok,
+				detail = dns_ok and string.format("已解析 -> %s:%d (局域网支持免配置自动激活)", fqdn, port) or "未检测到 SRV 解析记录，请在基本设置中启用 DNS SRV"
+			}
+		},
+		vlmcs_raw = vlmcs_out,
+		dns_raw = dns_out,
+		dns_vlmcs_ok = dns_vlmcs_ok,
+		dns_vlmcs_raw = dns_vlmcs_out
+	})
+end
+
+function action_clients()
+	local cur = uci.cursor()
+	local domain = get_local_domain(cur)
+	local port = get_port(cur)
+	send_json(scan_clients(cur, domain, port))
+end
+
+function action_clear_clients()
+	fs.writefile(CLEAR_MARKER, tostring(os.time()) .. "\n")
+	send_json({ ok = true })
+end
+
+function action_logs()
+	local content = fs.readfile(LOG_FILE) or ""
+	local lines = {}
+	for line in content:gmatch("[^\r\n]+") do
+		lines[#lines + 1] = line
+	end
+	local total = #lines
+	local tail = {}
+	local start_idx = math.max(1, total - 150 + 1)
+	for i = start_idx, total do
+		tail[#tail + 1] = lines[i]
+	end
+	send_json({
+		ok = true,
+		total = total,
+		text = table.concat(tail, "\n")
+	})
+end
+
+function action_clear_logs()
+	fs.writefile(LOG_FILE, "")
+	fs.writefile(CLEAR_MARKER, tostring(os.time()) .. "\n")
+	send_json({ ok = true })
+end

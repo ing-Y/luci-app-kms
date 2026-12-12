@@ -1,0 +1,39 @@
+<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+	<span id="kms-log-meta" style="font-size:12.5px;color:var(--kms-muted);">日志文件: /tmp/vlmcsd.log（自动限制大小，不占满路由内存）</span>
+	<div style="display:flex;gap:8px;">
+		<button type="button" id="kms-log-refresh" class="kms-btn kms-btn-sm">刷新日志</button>
+		<button type="button" id="kms-log-clear" class="kms-btn kms-btn-sm">清空日志</button>
+	</div>
+</div>
+
+<pre id="kms-log-pre" class="kms-pre">正在读取日志...</pre>
+
+<script type="text/javascript">
+(function () {
+	window.kmsLoadLogs = function (silent) {
+		var S = window.kmsShared;
+		S.apiGet('logs').then(function (d) {
+			var pre = document.getElementById('kms-log-pre');
+			pre.textContent = (d.text && d.text.length) ? d.text : '暂无运行日志';
+			pre.scrollTop = pre.scrollHeight;
+			document.getElementById('kms-log-meta').textContent = '日志文件: /tmp/vlmcsd.log · 最近 ' + (d.total || 0) + ' 行';
+		}).catch(function () {
+			if (!silent) S.showToast('读取日志失败', 'err');
+		});
+	};
+
+	document.addEventListener('DOMContentLoaded', function () {
+		document.getElementById('kms-log-refresh').addEventListener('click', function () {
+			window.kmsLoadLogs(false);
+		});
+		document.getElementById('kms-log-clear').addEventListener('click', function () {
+			var S = window.kmsShared;
+			S.apiGet('clear_logs').then(function () {
+				document.getElementById('kms-log-pre').textContent = '日志已清空';
+				S.showToast('已清空日志', 'ok');
+				S.refreshStatus();
+			});
+		});
+	});
+})();
+</script>

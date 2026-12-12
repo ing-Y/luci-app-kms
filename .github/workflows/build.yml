@@ -1,0 +1,75 @@
+name: Build OpenWrt IPK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate shell and Lua scripts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          for f in root/etc/init.d/* root/etc/uci-defaults/*; do
+            echo "Checking shell: $f"
+            sh -n "$f"
+          done
+          while IFS= read -r -d '' f; do
+            echo "Checking lua: $f"
+            luac5.1 -p "$f"
+          done < <(find luasrc -name '*.lua' -print0)
+
+      - name: Build IPK with OpenWrt SDK (x86_64)
+        uses: docker://openwrt/sdk:x86-64-23.05.5
+        with:
+          args: >
+            sh -c '
+            set -e
+            PKG_DIR="$GITHUB_WORKSPACE"
+            SDK_DIR="/builder"
+            if [ ! -d "$SDK_DIR" ] || [ ! -f "$SDK_DIR/Makefile" ]; then
+              SDK_DIR="$(pwd)"
+            fi
+            mkdir -p "$SDK_DIR/package/luci-app-kms"
+            cp -a "$PKG_DIR"/* "$SDK_DIR/package/luci-app-kms/"
+            cd "$SDK_DIR"
+            echo "CONFIG_PACKAGE_luci-app-kms=y" >> .config
+            make defconfig
+            make package/luci-app-kms/compile V=s
+            mkdir -p "$PKG_DIR/out"
+            IPK_PATH="$(find bin/packages -name "luci-app-kms_*.ipk" | head -n 1)"
+            test -n "$IPK_PATH"
+            cp -v "$IPK_PATH" "$PKG_DIR/out/luci-app-kms.ipk"
+            ls -lh "$PKG_DIR/out/luci-app-kms.ipk"
+            '
+
+      - name: Verify built IPK contents
+        run: |
+          mkdir -p /tmp/ipk_verify
+          tar -xzf out/luci-app-kms.ipk -C /tmp/ipk_verify 2>/dev/null || (cd /tmp/ipk_verify && ar x "$GITHUB_WORKSPACE/out/luci-app-kms.ipk")
+          tar -xzf /tmp/ipk_verify/control.tar.gz -C /tmp/ipk_verify
+          echo "=== control ==="
+          cat /tmp/ipk_verify/control
+          grep -q '^Version: 1.0.0$' /tmp/ipk_verify/control
+          mkdir -p /tmp/ipk_data
+          tar -xzf /tmp/ipk_verify/data.tar.gz -C /tmp/ipk_data
+          echo "=== installed files ==="
+          find /tmp/ipk_data -type f -exec ls -l {} +
+          test -x /tmp/ipk_data/usr/bin/vlmcsd
+          test -x /tmp/ipk_data/usr/bin/vlmcs
+          test -x /tmp/ipk_data/etc/init.d/kms
+          readelf -d /tmp/ipk_data/usr/bin/vlmcsd | grep NEEDED || true
+          readelf -d /tmp/ipk_data/usr/bin/vlmcs | grep NEEDED || true
+
+      - name: Upload IPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-kms-ipk
+          path: out/luci-app-kms.ipk
+          if-no-files-found: error

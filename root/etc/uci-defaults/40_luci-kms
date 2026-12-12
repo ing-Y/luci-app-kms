@@ -1,0 +1,10 @@
+#!/bin/sh
+uci -q batch <<-EOF >/dev/null
+	delete ucitrack.@kms[-1]
+	add ucitrack kms
+	set ucitrack.@kms[-1].init=kms
+	commit ucitrack
+EOF
+
+rm -f /tmp/luci-indexcache* 2>/dev/null || true
+exit 0

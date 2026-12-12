@@ -1,0 +1,823 @@
+<style>
+:root {
+	--kms-bg: rgba(255, 255, 255, 0.84);
+	--kms-card: rgba(255, 255, 255, 0.94);
+	--kms-card-alt: #f8fafc;
+	--kms-border: rgba(148, 163, 184, 0.24);
+	--kms-text: #0f172a;
+	--kms-muted: #64748b;
+	--kms-accent: #2563eb;
+	--kms-accent-2: #7c3aed;
+	--kms-ok: #10b981;
+	--kms-warn: #f59e0b;
+	--kms-err: #ef4444;
+	--kms-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.14);
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--kms-bg: rgba(15, 23, 42, 0.86);
+		--kms-card: rgba(30, 41, 59, 0.92);
+		--kms-card-alt: rgba(15, 23, 42, 0.65);
+		--kms-border: rgba(148, 163, 184, 0.18);
+		--kms-text: #f1f5f9;
+		--kms-muted: #94a3b8;
+		--kms-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.45);
+	}
+}
+.kms-root, .kms-root * { box-sizing: border-box; }
+.kms-root {
+	margin: 8px 0 22px 0;
+	color: var(--kms-text);
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.kms-hero {
+	position: relative;
+	overflow: hidden;
+	background: var(--kms-bg);
+	backdrop-filter: blur(16px);
+	-webkit-backdrop-filter: blur(16px);
+	border: 1px solid var(--kms-border);
+	border-radius: 18px;
+	padding: 20px 22px 16px;
+	box-shadow: var(--kms-shadow);
+	margin-bottom: 16px;
+}
+.kms-hero::before {
+	content: "";
+	position: absolute;
+	top: 0; left: 0; right: 0;
+	height: 3px;
+	background: linear-gradient(90deg, #2563eb, #06b6d4, #7c3aed);
+}
+.kms-hero-top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	margin-bottom: 16px;
+}
+.kms-brand {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	min-width: 0;
+	flex: 1 1 320px;
+}
+.kms-logo {
+	width: 48px;
+	height: 48px;
+	flex-shrink: 0;
+	border-radius: 14px;
+	background: linear-gradient(135deg, #2563eb 0%, #4f46e5 55%, #0ea5e9 100%);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.55);
+}
+.kms-title-wrap { min-width: 0; }
+.kms-title-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.kms-title {
+	font-size: 19px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	color: var(--kms-text);
+}
+.kms-sub {
+	margin-top: 4px;
+	font-size: 12.5px;
+	color: var(--kms-muted);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.kms-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 3px 10px;
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.4;
+	border: 1px solid transparent;
+	white-space: nowrap;
+}
+.kms-pill-ver {
+	background: rgba(99, 102, 241, 0.12);
+	color: #4f46e5;
+	border-color: rgba(99, 102, 241, 0.25);
+}
+.kms-pill-ok {
+	background: rgba(16, 185, 129, 0.14);
+	color: #059669;
+	border-color: rgba(16, 185, 129, 0.3);
+}
+.kms-pill-stop {
+	background: rgba(239, 68, 68, 0.12);
+	color: #dc2626;
+	border-color: rgba(239, 68, 68, 0.25);
+}
+.kms-pill-time {
+	background: rgba(37, 99, 235, 0.10);
+	color: #2563eb;
+	border-color: rgba(37, 99, 235, 0.24);
+	font-variant-numeric: tabular-nums;
+}
+.kms-code-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 6px;
+	background: var(--kms-card-alt);
+	border: 1px solid var(--kms-border);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 11.5px;
+	color: var(--kms-text);
+	cursor: pointer;
+}
+.kms-code-chip:hover { border-color: var(--kms-accent); color: var(--kms-accent); }
+.kms-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+.kms-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 36px;
+	padding: 0 14px;
+	border-radius: 10px;
+	border: 1px solid var(--kms-border);
+	background: var(--kms-card);
+	color: var(--kms-text);
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all 0.16s ease;
+	white-space: nowrap;
+}
+.kms-btn:hover { transform: translateY(-1px); border-color: var(--kms-accent); }
+.kms-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+.kms-btn-primary {
+	background: linear-gradient(135deg, #2563eb, #4f46e5);
+	color: #fff;
+	border-color: transparent;
+	box-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.55);
+}
+.kms-btn-success {
+	background: linear-gradient(135deg, #10b981, #059669);
+	color: #fff;
+	border-color: transparent;
+}
+.kms-btn-danger {
+	background: linear-gradient(135deg, #ef4444, #dc2626);
+	color: #fff;
+	border-color: transparent;
+}
+.kms-btn-sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+.kms-bento {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 12px;
+	margin-bottom: 14px;
+}
+.kms-card {
+	background: var(--kms-card);
+	border: 1px solid var(--kms-border);
+	border-radius: 14px;
+	padding: 14px 16px;
+	min-width: 0;
+	transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.kms-card:hover { border-color: rgba(37, 99, 235, 0.4); }
+.kms-card-click { cursor: pointer; }
+.kms-card-hd {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--kms-muted);
+	margin-bottom: 8px;
+	font-weight: 600;
+}
+.kms-card-val {
+	font-size: 17px;
+	font-weight: 700;
+	color: var(--kms-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.kms-card-foot {
+	margin-top: 8px;
+	font-size: 12px;
+	color: var(--kms-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.kms-tag-mini {
+	padding: 2px 7px;
+	border-radius: 6px;
+	font-size: 11px;
+	font-weight: 600;
+	background: rgba(148, 163, 184, 0.15);
+	color: var(--kms-muted);
+}
+.kms-tag-mini.ok { background: rgba(16, 185, 129, 0.15); color: #059669; }
+.kms-tag-mini.warn { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+.kms-tag-mini.err { background: rgba(239, 68, 68, 0.15); color: #dc2626; }
+.kms-statusbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding-top: 10px;
+	border-top: 1px dashed var(--kms-border);
+	font-size: 12px;
+	color: var(--kms-muted);
+}
+.kms-dots { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.kms-dot-item { display: inline-flex; align-items: center; gap: 6px; }
+.kms-dot {
+	width: 8px; height: 8px; border-radius: 50%;
+	background: #94a3b8;
+	display: inline-block;
+}
+.kms-dot.ok { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
+.kms-dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18); }
+.kms-dot.warn { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18); }
+
+.kms-panel {
+	background: var(--kms-bg);
+	backdrop-filter: blur(14px);
+	border: 1px solid var(--kms-border);
+	border-radius: 18px;
+	padding: 18px 20px;
+	box-shadow: var(--kms-shadow);
+}
+.kms-panel-hd {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 14px;
+	padding-bottom: 12px;
+	border-bottom: 1px solid var(--kms-border);
+}
+.kms-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.kms-tab {
+	padding: 7px 14px;
+	border-radius: 10px;
+	border: 1px solid var(--kms-border);
+	background: var(--kms-card);
+	color: var(--kms-muted);
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all 0.15s ease;
+}
+.kms-tab:hover { color: var(--kms-text); border-color: var(--kms-accent); }
+.kms-tab.active {
+	background: linear-gradient(135deg, #2563eb, #4f46e5);
+	color: #fff;
+	border-color: transparent;
+	box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.5);
+}
+.kms-pane { display: none; }
+.kms-pane.active { display: block; }
+
+.kms-table-wrap { overflow-x: auto; border: 1px solid var(--kms-border); border-radius: 12px; background: var(--kms-card); }
+.kms-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.kms-table th, .kms-table td {
+	padding: 10px 12px;
+	text-align: left;
+	border-bottom: 1px solid var(--kms-border);
+	vertical-align: middle;
+}
+.kms-table th { background: var(--kms-card-alt); color: var(--kms-muted); font-weight: 700; white-space: nowrap; }
+.kms-table tr:last-child td { border-bottom: none; }
+.kms-input, .kms-select {
+	height: 34px;
+	padding: 0 10px;
+	border-radius: 8px;
+	border: 1px solid var(--kms-border);
+	background: var(--kms-card);
+	color: var(--kms-text);
+	font-size: 13px;
+	max-width: 100%;
+}
+.kms-pre {
+	background: #0f172a;
+	color: #e2e8f0;
+	border-radius: 12px;
+	padding: 14px 16px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.55;
+	overflow-x: auto;
+	white-space: pre-wrap;
+	word-break: break-all;
+	max-height: 360px;
+	margin: 0;
+}
+.kms-toast {
+	position: fixed;
+	right: 22px;
+	bottom: 22px;
+	z-index: 9999;
+	padding: 10px 16px;
+	border-radius: 10px;
+	color: #fff;
+	font-size: 13px;
+	font-weight: 600;
+	background: #0f172a;
+	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+	opacity: 0;
+	transform: translateY(8px);
+	pointer-events: none;
+	transition: all 0.2s ease;
+}
+.kms-toast.show { opacity: 1; transform: translateY(0); }
+.kms-toast.ok { background: #059669; }
+.kms-toast.err { background: #dc2626; }
+#kms-cbi-host .cbi-section { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; }
+#kms-cbi-host .cbi-section > h3, #kms-cbi-host legend { display: none; }
+</style>
+
+<div id="kms-root" class="kms-root">
+	<div class="kms-hero">
+		<div class="kms-hero-top">
+			<div class="kms-brand">
+				<div class="kms-logo" aria-hidden="true">
+					<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+						<path d="M9 12l2 2 4-4"/>
+					</svg>
+				</div>
+				<div class="kms-title-wrap">
+					<div class="kms-title-row">
+						<span class="kms-title">KMS 自动激活引擎</span>
+						<span id="kms-ver-pill" class="kms-pill kms-pill-ver">v1.0.0</span>
+						<span id="kms-run-pill" class="kms-pill kms-pill-stop">检测中...</span>
+						<span id="kms-uptime-pill" class="kms-pill kms-pill-time" style="display:none;">已运行 0秒</span>
+					</div>
+					<div class="kms-sub">
+						<span id="kms-engine-txt">Wind4/vlmcsd · KMS v4 / v5 / v6</span>
+						<span id="kms-endpoint-chip" class="kms-code-chip" title="点击复制 KMS 地址">--:--</span>
+					</div>
+				</div>
+			</div>
+			<div class="kms-actions">
+				<button type="button" id="kms-btn-toggle" class="kms-btn kms-btn-success">启动服务</button>
+				<button type="button" id="kms-btn-restart" class="kms-btn">重载服务</button>
+				<button type="button" id="kms-btn-diag" class="kms-btn kms-btn-primary">一键自检</button>
+			</div>
+		</div>
+
+		<div class="kms-bento">
+			<div class="kms-card kms-card-click" id="kms-card-listen" title="点击复制 KMS 服务器地址">
+				<div class="kms-card-hd">
+					<span>KMS 服务监听</span>
+					<span id="kms-port-tag" class="kms-tag-mini">--</span>
+				</div>
+				<div class="kms-card-val" id="kms-listen-val">--</div>
+				<div class="kms-card-foot" id="kms-listen-foot">点击复制 slmgr 连接地址</div>
+			</div>
+
+			<div class="kms-card kms-card-click" id="kms-card-dns" title="点击跳转到 GVLK 与命令生成">
+				<div class="kms-card-hd">
+					<span>DNS SRV 自动发现</span>
+					<span id="kms-dns-tag" class="kms-tag-mini">--</span>
+				</div>
+				<div class="kms-card-val" id="kms-dns-val">--</div>
+				<div class="kms-card-foot" id="kms-dns-foot">支持局域网设备零配置自动激活</div>
+			</div>
+
+			<div class="kms-card kms-card-click" id="kms-card-keys" title="点击查看官方 GVLK 密钥库">
+				<div class="kms-card-hd">
+					<span>兼容协议与产品</span>
+					<span class="kms-tag-mini ok">KMS v4/v5/v6</span>
+				</div>
+				<div class="kms-card-val">Windows / Office VL</div>
+				<div class="kms-card-foot">Win 11/10 · Server 2025 · Office 2024</div>
+			</div>
+
+			<div class="kms-card kms-card-click" id="kms-card-clients" title="点击查看局域网激活追踪">
+				<div class="kms-card-hd">
+					<span>局域网激活追踪</span>
+					<span id="kms-dev-tag" class="kms-tag-mini">0 台设备</span>
+				</div>
+				<div class="kms-card-val" id="kms-req-val">0 次请求</div>
+				<div class="kms-card-foot" id="kms-req-foot">等待局域网设备发起 KMS 激活 →</div>
+			</div>
+		</div>
+
+		<div class="kms-statusbar">
+			<div class="kms-dots">
+				<span class="kms-dot-item"><i id="dot-proc" class="kms-dot"></i>vlmcsd 进程</span>
+				<span class="kms-dot-item"><i id="dot-port" class="kms-dot"></i>TCP 端口</span>
+				<span class="kms-dot-item"><i id="dot-srv" class="kms-dot"></i>DNS SRV 记录</span>
+				<span class="kms-dot-item"><i id="dot-log" class="kms-dot"></i>请求追踪</span>
+				<span id="kms-sync-txt">同步中...</span>
+			</div>
+			<div style="display:flex;align-items:center;gap:8px;">
+				<button type="button" id="kms-btn-autoref" class="kms-btn kms-btn-sm">自动刷新: 开</button>
+			</div>
+		</div>
+	</div>
+
+	<div class="kms-panel">
+		<div class="kms-panel-hd">
+			<div class="kms-tabs" role="tablist">
+				<button type="button" class="kms-tab active" data-tab="settings">基本设置</button>
+				<button type="button" class="kms-tab" data-tab="clients">激活追踪</button>
+				<button type="button" class="kms-tab" data-tab="keys">GVLK 密钥库</button>
+				<button type="button" class="kms-tab" data-tab="guide">自检与指南</button>
+				<button type="button" class="kms-tab" data-tab="logs">运行日志</button>
+			</div>
+			<span style="font-size:12px;color:var(--kms-muted);">修改核心设置后请点击页面下方「保存并应用」</span>
+		</div>
+
+		<div id="kms-pane-settings" class="kms-pane active">
+			<div id="kms-cbi-host"></div>
+		</div>
+
+		<div id="kms-pane-clients" class="kms-pane">
+			<%+kms/clients%>
+		</div>
+
+		<div id="kms-pane-keys" class="kms-pane">
+			<%+kms/keys%>
+		</div>
+
+		<div id="kms-pane-guide" class="kms-pane">
+			<%+kms/guide%>
+		</div>
+
+		<div id="kms-pane-logs" class="kms-pane">
+			<%+kms/logs%>
+		</div>
+	</div>
+</div>
+
+<div id="kms-toast" class="kms-toast"></div>
+
+<script type="text/javascript">
+(function () {
+	var BASE_URL = '<%=luci.dispatcher.build_url("admin", "services", "kms")%>';
+	var state = {
+		status: null,
+		autoRefresh: true,
+		uptimeBaseSecs: null,
+		uptimeAnchorMs: 0,
+		activeTab: 'settings',
+		busy: false
+	};
+
+	function $(id) { return document.getElementById(id); }
+
+	function esc(str) {
+		return String(str == null ? '' : str)
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;');
+	}
+
+	function showToast(msg, type) {
+		var el = $('kms-toast');
+		if (!el) return;
+		el.textContent = msg;
+		el.className = 'kms-toast show ' + (type === 'err' ? 'err' : (type === 'ok' ? 'ok' : ''));
+		clearTimeout(el._timer);
+		el._timer = setTimeout(function () {
+			el.className = 'kms-toast';
+		}, 2400);
+	}
+
+	function copyText(text, label) {
+		if (!text) return;
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(text).then(function () {
+				showToast('已复制: ' + (label || text), 'ok');
+			}, function () { fallbackCopy(text, label); });
+		} else {
+			fallbackCopy(text, label);
+		}
+	}
+
+	function fallbackCopy(text, label) {
+		var ta = document.createElement('textarea');
+		ta.value = text;
+		ta.style.position = 'fixed';
+		ta.style.opacity = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		try {
+			document.execCommand('copy');
+			showToast('已复制: ' + (label || text), 'ok');
+		} catch (e) {
+			showToast('复制失败，请手动复制', 'err');
+		}
+		document.body.removeChild(ta);
+	}
+
+	function fmtSecs(secs) {
+		if (secs == null || secs < 0) return '0秒';
+		secs = Math.floor(secs);
+		var d = Math.floor(secs / 86400);
+		var h = Math.floor((secs % 86400) / 3600);
+		var m = Math.floor((secs % 3600) / 60);
+		var s = secs % 60;
+		var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+		if (d > 0) return d + '天 ' + pad(h) + ':' + pad(m) + ':' + pad(s);
+		if (h > 0) return h + '小时 ' + m + '分' + pad(s) + '秒';
+		if (m > 0) return m + '分' + pad(s) + '秒';
+		return s + '秒';
+	}
+
+	function apiGet(action, params) {
+		var url = BASE_URL + '/' + action + '?_t=' + Date.now();
+		if (params) {
+			Object.keys(params).forEach(function (k) {
+				url += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+			});
+		}
+		return fetch(url, {
+			method: 'GET',
+			cache: 'no-store',
+			credentials: 'same-origin'
+		}).then(function (res) {
+			if (!res.ok) throw new Error('HTTP ' + res.status);
+			return res.json();
+		});
+	}
+
+	function mountCbiIntoSettingsTab() {
+		var host = $('kms-cbi-host');
+		var root = $('kms-root');
+		if (!host || !root) return;
+		var sections = document.querySelectorAll('.cbi-map .cbi-section');
+		for (var i = 0; i < sections.length; i++) {
+			var sec = sections[i];
+			if (!sec.contains(root) && !root.contains(sec)) {
+				host.appendChild(sec);
+			}
+		}
+	}
+
+	function switchTab(tabName) {
+		state.activeTab = tabName;
+		try { sessionStorage.setItem('kms_active_tab', tabName); } catch (e) {}
+		var tabs = document.querySelectorAll('.kms-tab');
+		for (var i = 0; i < tabs.length; i++) {
+			var t = tabs[i];
+			t.classList.toggle('active', t.getAttribute('data-tab') === tabName);
+		}
+		var panes = document.querySelectorAll('.kms-pane');
+		for (var j = 0; j < panes.length; j++) {
+			panes[j].classList.remove('active');
+		}
+		var target = $('kms-pane-' + tabName);
+		if (target) target.classList.add('active');
+
+		var actionsBar = document.querySelector('.cbi-page-actions');
+		if (actionsBar) {
+			actionsBar.style.display = (tabName === 'settings') ? '' : 'none';
+		}
+
+		if (tabName === 'clients' && window.kmsLoadClients) window.kmsLoadClients();
+		if (tabName === 'logs' && window.kmsLoadLogs) window.kmsLoadLogs();
+	}
+
+	function updateUptimeDisplay() {
+		var pill = $('kms-uptime-pill');
+		if (!pill) return;
+		if (!state.status || !state.status.running || state.uptimeBaseSecs == null) {
+			pill.style.display = 'none';
+			return;
+		}
+		var delta = Math.max(0, Math.floor((Date.now() - state.uptimeAnchorMs) / 1000));
+		pill.style.display = 'inline-flex';
+		pill.textContent = '已运行 ' + fmtSecs(state.uptimeBaseSecs + delta);
+	}
+
+	function renderStatus(d) {
+		state.status = d;
+		if (d.running && typeof d.uptime_secs === 'number') {
+			var predicted = state.uptimeBaseSecs != null
+				? state.uptimeBaseSecs + Math.floor((Date.now() - state.uptimeAnchorMs) / 1000)
+				: null;
+			if (predicted == null || Math.abs(d.uptime_secs - predicted) > 6) {
+				state.uptimeBaseSecs = d.uptime_secs;
+				state.uptimeAnchorMs = Date.now();
+			}
+		} else {
+			state.uptimeBaseSecs = null;
+			state.uptimeAnchorMs = 0;
+		}
+		updateUptimeDisplay();
+
+		if ($('kms-ver-pill')) $('kms-ver-pill').textContent = 'v' + (d.version || '1.0.0');
+
+		var runPill = $('kms-run-pill');
+		if (runPill) {
+			runPill.className = 'kms-pill ' + (d.running ? 'kms-pill-ok' : 'kms-pill-stop');
+			runPill.textContent = d.running ? ('运行中 · PID ' + (d.pid || '-')) : '未运行';
+		}
+
+		var toggleBtn = $('kms-btn-toggle');
+		if (toggleBtn && !state.busy) {
+			toggleBtn.className = 'kms-btn ' + (d.running ? 'kms-btn-danger' : 'kms-btn-success');
+			toggleBtn.textContent = d.running ? '停止服务' : '启动服务';
+		}
+
+		var endpoint = (d.lan_ip || '192.168.1.1') + ':' + (d.port || 1688);
+		if ($('kms-endpoint-chip')) $('kms-endpoint-chip').textContent = endpoint;
+		if ($('kms-engine-txt')) $('kms-engine-txt').textContent = d.engine_version || 'Wind4/vlmcsd · KMS v4/v5/v6';
+
+		if ($('kms-port-tag')) {
+			$('kms-port-tag').className = 'kms-tag-mini ' + (d.port_open ? 'ok' : (d.running ? 'warn' : 'err'));
+			$('kms-port-tag').textContent = d.port_open ? '端口畅通' : (d.running ? '监听检查中' : '未监听');
+		}
+		if ($('kms-listen-val')) $('kms-listen-val').textContent = endpoint;
+		if ($('kms-listen-foot')) $('kms-listen-foot').textContent = '域名别名 ' + (d.fqdn || 'kms.lan') + ':' + (d.port || 1688);
+
+		if ($('kms-dns-tag')) {
+			$('kms-dns-tag').className = 'kms-tag-mini ' + (d.auto_dns && d.srv_configured ? 'ok' : 'warn');
+			$('kms-dns-tag').textContent = d.auto_dns ? (d.srv_configured ? '已广播' : '待同步') : '已关闭';
+		}
+		if ($('kms-dns-val')) $('kms-dns-val').textContent = d.srv_record || '_vlmcs._tcp.lan';
+		if ($('kms-dns-foot')) $('kms-dns-foot').textContent = '目标主机: ' + (d.fqdn || 'kms.lan') + ' (权重 100)';
+
+		if ($('kms-dev-tag')) {
+			$('kms-dev-tag').className = 'kms-tag-mini ' + ((d.device_count || 0) > 0 ? 'ok' : '');
+			$('kms-dev-tag').textContent = (d.device_count || 0) + ' 台设备';
+		}
+		if ($('kms-req-val')) $('kms-req-val').textContent = (d.request_count || 0) + ' 次激活请求';
+		if ($('kms-req-foot')) {
+			if (d.latest_client) {
+				$('kms-req-foot').textContent = '最近: ' + (d.latest_client.name || d.latest_client.ip) + ' · ' + (d.latest_client.last_product || d.latest_client.ip);
+			} else {
+				$('kms-req-foot').textContent = '等待局域网设备发起 KMS 激活 →';
+			}
+		}
+
+		if ($('dot-proc')) $('dot-proc').className = 'kms-dot ' + (d.running ? 'ok' : 'err');
+		if ($('dot-port')) $('dot-port').className = 'kms-dot ' + (d.port_open ? 'ok' : (d.running ? 'warn' : 'err'));
+		if ($('dot-srv')) $('dot-srv').className = 'kms-dot ' + (d.auto_dns && d.srv_configured ? 'ok' : 'warn');
+		if ($('dot-log')) $('dot-log').className = 'kms-dot ' + (d.track_clients ? 'ok' : 'warn');
+
+		var now = new Date();
+		var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+		if ($('kms-sync-txt')) {
+			$('kms-sync-txt').textContent = '已同步 · ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+		}
+
+		if (window.kmsOnStatusUpdate) window.kmsOnStatusUpdate(d);
+	}
+
+	function refreshStatus() {
+		return apiGet('status').then(function (d) {
+			renderStatus(d);
+			return d;
+		}).catch(function () {
+			if ($('kms-sync-txt')) $('kms-sync-txt').textContent = '状态读取失败，请检查路由器连接';
+		});
+	}
+
+	window.kmsShared = {
+		esc: esc,
+		apiGet: apiGet,
+		showToast: showToast,
+		copyText: copyText,
+		refreshStatus: refreshStatus,
+		switchTab: switchTab,
+		getStatus: function () { return state.status; }
+	};
+
+	document.addEventListener('DOMContentLoaded', function () {
+		mountCbiIntoSettingsTab();
+
+		var savedTab = 'settings';
+		try {
+			var s = sessionStorage.getItem('kms_active_tab');
+			if (s && $('kms-pane-' + s)) savedTab = s;
+		} catch (e) {}
+		switchTab(savedTab);
+
+		var tabs = document.querySelectorAll('.kms-tab');
+		for (var i = 0; i < tabs.length; i++) {
+			tabs[i].addEventListener('click', function () {
+				switchTab(this.getAttribute('data-tab'));
+			});
+		}
+
+		if ($('kms-endpoint-chip')) {
+			$('kms-endpoint-chip').addEventListener('click', function () {
+				copyText(this.textContent, 'KMS 服务器地址');
+			});
+		}
+		if ($('kms-card-listen')) {
+			$('kms-card-listen').addEventListener('click', function () {
+				copyText($('kms-listen-val').textContent, 'KMS 监听地址');
+			});
+		}
+		if ($('kms-card-dns')) {
+			$('kms-card-dns').addEventListener('click', function () {
+				switchTab('keys');
+			});
+		}
+		if ($('kms-card-keys')) {
+			$('kms-card-keys').addEventListener('click', function () {
+				switchTab('keys');
+			});
+		}
+		if ($('kms-card-clients')) {
+			$('kms-card-clients').addEventListener('click', function () {
+				switchTab('clients');
+			});
+		}
+
+		if ($('kms-btn-toggle')) {
+			$('kms-btn-toggle').addEventListener('click', function () {
+				if (state.busy) return;
+				state.busy = true;
+				var wantStop = state.status && state.status.running;
+				this.disabled = true;
+				this.textContent = wantStop ? '正在停止...' : '正在启动...';
+				apiGet('toggle', { state: wantStop ? '0' : '1' }).then(function (r) {
+					showToast(r.running ? 'KMS 服务已启动' : 'KMS 服务已停止', 'ok');
+					return refreshStatus();
+				}).catch(function () {
+					showToast('操作失败，请检查网络连接', 'err');
+				}).finally(function () {
+					state.busy = false;
+					if ($('kms-btn-toggle')) $('kms-btn-toggle').disabled = false;
+				});
+			});
+		}
+
+		if ($('kms-btn-restart')) {
+			$('kms-btn-restart').addEventListener('click', function () {
+				if (state.busy) return;
+				state.busy = true;
+				var btn = this;
+				btn.disabled = true;
+				btn.textContent = '重载中...';
+				apiGet('restart').then(function (r) {
+					showToast(r.running ? 'KMS 服务已重载' : '重载未拉起进程，请检查日志', r.running ? 'ok' : 'err');
+					return refreshStatus();
+				}).catch(function () {
+					showToast('重载失败', 'err');
+				}).finally(function () {
+					state.busy = false;
+					btn.disabled = false;
+					btn.textContent = '重载服务';
+				});
+			});
+		}
+
+		if ($('kms-btn-diag')) {
+			$('kms-btn-diag').addEventListener('click', function () {
+				switchTab('guide');
+				if (window.kmsRunDiagnose) window.kmsRunDiagnose();
+			});
+		}
+
+		if ($('kms-btn-autoref')) {
+			$('kms-btn-autoref').addEventListener('click', function () {
+				state.autoRefresh = !state.autoRefresh;
+				this.textContent = '自动刷新: ' + (state.autoRefresh ? '开' : '关');
+			});
+		}
+
+		refreshStatus();
+		setInterval(updateUptimeDisplay, 1000);
+		setInterval(function () {
+			if (!state.autoRefresh) return;
+			refreshStatus();
+			if (state.activeTab === 'clients' && window.kmsLoadClients) window.kmsLoadClients(true);
+			if (state.activeTab === 'logs' && window.kmsLoadLogs) window.kmsLoadLogs(true);
+		}, 5000);
+	});
+})();
+</script>
