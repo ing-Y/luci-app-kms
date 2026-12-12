@@ -139,14 +139,30 @@ ensure_arch_bins() {
 		return 0
 	fi
 	[ -d /usr/libexec/kms ] || return 1
-	local arch_u c picked=""
+	local arch_u rel_arch endian c picked=""
 	arch_u=$(uname -m 2>/dev/null)
+	rel_arch=$(cat /etc/openwrt_release /etc/os-release 2>/dev/null | grep -iE 'DISTRIB_ARCH|OPENWRT_ARCH' | head -n 1)
 	case "$arch_u" in
 		aarch64*|arm64*) c="aarch64 armv7" ;;
 		x86_64*|amd64*) c="x86_64 i386" ;;
 		i?86*|x86*) c="i386" ;;
 		arm*) c="armv7 aarch64" ;;
-		mips*) c="mipsel mips" ;;
+		mips*)
+			case "$rel_arch" in
+				*mipsel*) c="mipsel mips" ;;
+				*)
+					endian=""
+					if command -v hexdump >/dev/null 2>&1 && [ -r /bin/sh ]; then
+						endian=$(hexdump -n 1 -s 5 -e '1/1 "%02x"' /bin/sh 2>/dev/null)
+					fi
+					if [ "$endian" = "01" ]; then
+						c="mipsel mips"
+					else
+						c="mips mipsel"
+					fi
+					;;
+			esac
+			;;
 		*) c="aarch64 x86_64 armv7 mipsel mips i386" ;;
 	esac
 	for arch in $c aarch64 x86_64 armv7 mipsel mips i386; do

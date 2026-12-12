@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-kms
-PKG_VERSION:=1.0.5
+PKG_VERSION:=1.0.6
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=ing-Y
@@ -180,9 +180,11 @@ define Package/luci-app-kms/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /etc/init.d/kms stop 2>/dev/null || true
-/etc/init.d/kms disable 2>/dev/null || true
-if [ ! -f /usr/lib/opkg/info/vlmcsd.list ]; then
-	rm -f /usr/bin/vlmcsd /usr/bin/vlmcs 2>/dev/null || true
+if [ "$$1" != "upgrade" ]; then
+	/etc/init.d/kms disable 2>/dev/null || true
+	if [ ! -f /usr/lib/opkg/info/vlmcsd.list ]; then
+		rm -f /usr/bin/vlmcsd /usr/bin/vlmcs 2>/dev/null || true
+	fi
 fi
 exit 0
 endef

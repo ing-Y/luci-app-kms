@@ -24,8 +24,12 @@
 
 	<div class="kms-card">
 		<div class="kms-card-hd">
-			<span>第二步：在客户端（管理员 CMD / PowerShell）一键执行</span>
-			<button type="button" id="kms-copy-cmd" class="kms-btn kms-btn-sm kms-btn-primary">复制全部命令</button>
+			<span>第二步：在客户端（管理员终端）一键执行</span>
+			<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+				<button type="button" id="kms-shell-cmd" class="kms-btn kms-btn-sm kms-btn-primary">CMD</button>
+				<button type="button" id="kms-shell-ps" class="kms-btn kms-btn-sm">PowerShell</button>
+				<button type="button" id="kms-copy-cmd" class="kms-btn kms-btn-sm kms-btn-success">复制命令</button>
+			</div>
 		</div>
 		<pre id="kms-cmd-pre" class="kms-pre" style="max-height:150px;"></pre>
 	</div>
@@ -70,6 +74,8 @@
 		{ cat: 'office', catName: 'Office VL/LTSC', name: 'Office 2016 专业增强版 (VL)', key: 'XQNVK-8JYDB-WJ9W3-YJ8YR-WFG99' }
 	];
 
+	var shellMode = 'cmd';
+
 	function rebuildVersionSelect(cat, pickKey) {
 		var verSel = document.getElementById('kms-key-ver');
 		var items = GVLK_DB.filter(function (x) { return x.cat === cat; });
@@ -77,6 +83,13 @@
 			return '<option value="' + x.key + '">' + window.kmsShared.esc(x.name) + '</option>';
 		}).join('');
 		if (pickKey) verSel.value = pickKey;
+		updateCommandBox();
+	}
+
+	function setShellMode(mode) {
+		shellMode = mode === 'ps' ? 'ps' : 'cmd';
+		document.getElementById('kms-shell-cmd').className = 'kms-btn kms-btn-sm' + (shellMode === 'cmd' ? ' kms-btn-primary' : '');
+		document.getElementById('kms-shell-ps').className = 'kms-btn kms-btn-sm' + (shellMode === 'ps' ? ' kms-btn-primary' : '');
 		updateCommandBox();
 	}
 
@@ -94,7 +107,11 @@
 
 		var lines = [];
 		if (cat === 'office') {
-			lines.push('for %p in ("%ProgramFiles%\\Microsoft Office\\Office16" "%ProgramFiles%\\Microsoft Office\\root\\Office16" "%ProgramFiles(x86)%\\Microsoft Office\\Office16" "%ProgramFiles(x86)%\\Microsoft Office\\root\\Office16") do @if exist "%~p\\ospp.vbs" pushd "%~p"');
+			if (shellMode === 'ps') {
+				lines.push('foreach ($p in @("$env:ProgramFiles\\Microsoft Office\\Office16","$env:ProgramFiles\\Microsoft Office\\root\\Office16","${env:ProgramFiles(x86)}\\Microsoft Office\\Office16","${env:ProgramFiles(x86)}\\Microsoft Office\\root\\Office16")) { if (Test-Path "$p\\ospp.vbs") { Set-Location $p; break } }');
+			} else {
+				lines.push('for %p in ("%ProgramFiles%\\Microsoft Office\\Office16" "%ProgramFiles%\\Microsoft Office\\root\\Office16" "%ProgramFiles(x86)%\\Microsoft Office\\Office16" "%ProgramFiles(x86)%\\Microsoft Office\\root\\Office16") do @if exist "%~p\\ospp.vbs" pushd "%~p"');
+			}
 			lines.push('cscript ospp.vbs /inpkey:' + key);
 			if (!useSrv) {
 				lines.push('cscript ospp.vbs /sethst:' + host);
@@ -159,6 +176,8 @@
 		});
 		document.getElementById('kms-key-ver').addEventListener('change', updateCommandBox);
 		document.getElementById('kms-use-srv').addEventListener('change', updateCommandBox);
+		document.getElementById('kms-shell-cmd').addEventListener('click', function () { setShellMode('cmd'); });
+		document.getElementById('kms-shell-ps').addEventListener('click', function () { setShellMode('ps'); });
 		document.getElementById('kms-copy-gvlk').addEventListener('click', function () {
 			window.kmsShared.copyText(document.getElementById('kms-gvlk-code').textContent, 'GVLK 密钥');
 		});
