@@ -182,6 +182,22 @@ ensure_arch_bins() {
 	return 1
 }
 
+get_system_tz() {
+	local tz="" zn=""
+	[ -s /etc/TZ ] && tz=$(cat /etc/TZ 2>/dev/null | head -n 1 | tr -d '\r\n')
+	[ -z "$tz" ] && [ -s /tmp/TZ ] && tz=$(cat /tmp/TZ 2>/dev/null | head -n 1 | tr -d '\r\n')
+	[ -z "$tz" ] && tz=$(uci -q get system.@system[0].timezone 2>/dev/null | tr -d '\r\n')
+	if [ -z "$tz" ] || [ "$tz" = "UTC" ]; then
+		zn=$(uci -q get system.@system[0].zonename 2>/dev/null)
+		case "$zn" in
+			*Shanghai*|*Chongqing*|*Beijing*|*Harbin*|*Urumqi*|*Hong_Kong*|*Macau*|*Taipei*)
+				tz="CST-8"
+				;;
+		esac
+	fi
+	echo "$tz"
+}
+
 start_service() {
 	config_load kms
 	local enabled port auto_dns track_clients verbose_log random_epid renewal activation
@@ -206,10 +222,11 @@ start_service() {
 	renewal=$(sanitize_int "$renewal" 10080 15 525600)
 	activation=$(sanitize_int "$activation" 120 15 525600)
 
-	local domain fqdn lan_ip
+	local domain fqdn lan_ip sys_tz
 	domain=$(get_local_domain)
 	fqdn=$(get_kms_fqdn "$domain")
 	lan_ip=$(get_lan_ip)
+	sys_tz=$(get_system_tz)
 
 	apply_dns_rules "$auto_dns" "$track_clients" "$domain" "$fqdn" "$lan_ip" "$port"
 
@@ -217,6 +234,7 @@ start_service() {
 	touch "$LOG_FILE"
 
 	procd_open_instance vlmcsd
+	[ -n "$sys_tz" ] && procd_set_param env TZ="$sys_tz"
 	procd_set_param command /usr/bin/vlmcsd -D -F1
 	procd_append_param command -P "$port"
 	procd_append_param command -r "$random_epid"

@@ -250,33 +250,59 @@ local function is_loopback_ip(ip)
 	return not ip or ip == "127.0.0.1" or ip == "::1" or ip:match("^127%.") ~= nil
 end
 
+local function get_tz_offset(cur)
+	local fs = require "nixio.fs"
+	local sys = require "luci.sys"
+	local tz = trim(fs.readfile("/etc/TZ") or fs.readfile("/tmp/TZ") or "")
+	if tz == "" and cur then
+		tz = trim(cur:get("system", "@system[0]", "timezone") or "")
+		if tz == "" or tz == "UTC" then
+			local zn = trim(cur:get("system", "@system[0]", "zonename") or "")
+			if zn:find("Shanghai") or zn:find("Chongqing") or zn:find("Beijing") or zn:find("Hong_Kong") or zn:find("Taipei") or zn:find("Macau") then
+				tz = "CST-8"
+			end
+		end
+	end
+	if tz == "" then return 0 end
+	local wall_now = trim(sys.exec(string.format("TZ=%s date '+%%Y-%%m-%%d %%H:%%M:%%S' 2>/dev/null", shell_quote(tz))))
+	local wall_sec = parse_timestamp_sec(wall_now)
+	if not wall_sec then return 0 end
+	return wall_sec - os.time()
+end
+
 local function scan_clients(cur, domain, port)
 	local fs = require "nixio.fs"
 	local sys = require "luci.sys"
 	local dev_map = build_device_map(cur)
 	local cutoff = parse_clear_cutoff()
+	local tz_offset = get_tz_offset(cur)
 	local clients_by_ip = {}
 	local events = {}
 
 	local function record_activation(ip, machine, product, proto, ts_str, ts_sec, skip)
-		if skip or is_loopback_ip(ip) or machine == "kms-selfcheck" then
+		local epoch = ts_sec and (ts_sec - tz_offset) or nil
+		local is_skipped = skip or (epoch and cutoff > 0 and epoch <= cutoff)
+		if is_skipped or is_loopback_ip(ip) or machine == "kms-selfcheck" then
 			return
 		end
 		local prod = trim(product)
 		if prod == "" or prod == "Unknown" then
 			prod = "Windows / Office"
 		end
+		local cmp_ts = epoch or ts_sec or 0
 		local rec = clients_by_ip[ip] or {
 			ip = ip,
 			count = 0,
 			products = {},
 			last_seen = format_ts_sec(ts_sec, ts_str),
-			last_ts = ts_sec or 0,
+			last_ts = cmp_ts,
+			last_epoch = epoch,
 			source = "KMS 协议激活"
 		}
 		rec.count = rec.count + 1
-		if (ts_sec or 0) >= (rec.last_ts or 0) then
-			rec.last_ts = ts_sec or 0
+		if cmp_ts >= (rec.last_ts or 0) then
+			rec.last_ts = cmp_ts
+			rec.last_epoch = epoch
 			rec.last_seen = format_ts_sec(ts_sec, ts_str)
 		end
 		if machine and machine ~= "" then
@@ -329,7 +355,8 @@ local function scan_clients(cur, domain, port)
 		body = trim(body)
 
 		local ts_sec = ts and parse_timestamp_sec(ts) or nil
-		local skip = ts_sec and cutoff > 0 and ts_sec <= cutoff
+		local epoch_line = ts_sec and (ts_sec - tz_offset) or nil
+		local skip = epoch_line and cutoff > 0 and epoch_line <= cutoff
 
 		local acc_v4 = body:match("connection accepted:%s*(%d+%.%d+%.%d+%.%d+:%d+)")
 		local acc_v6 = body:match("connection accepted:%s*(%[[^%]]+%]:%d+)")
@@ -399,7 +426,8 @@ local function scan_clients(cur, domain, port)
 				or line:match("(%d%d%d%d%-%d%d%-%d%d%s+%d+:%d+:%d+)")
 				or line:match("(%a%a%a%s+%d+%s+%d+:%d+:%d+)")
 			local dns_ts_sec = parse_timestamp_sec(raw_ts)
-			local skip_dns = dns_ts_sec and cutoff > 0 and dns_ts_sec <= cutoff
+			local dns_epoch = dns_ts_sec and (dns_ts_sec - tz_offset) or nil
+			local skip_dns = dns_epoch and cutoff > 0 and dns_epoch <= cutoff
 			if not dns_ts_sec and cutoff > 0 then
 				skip_dns = true
 			end
@@ -410,7 +438,8 @@ local function scan_clients(cur, domain, port)
 						ip = ip,
 						count = 1,
 						products = {},
-						last_ts = dns_ts_sec or 0,
+						last_ts = dns_epoch or dns_ts_sec or 0,
+						last_epoch = dns_epoch,
 						last_seen = format_ts_sec(dns_ts_sec, raw_ts or "近期"),
 						last_product = "DNS SRV 自动发现 (_vlmcs._tcp)",
 						last_proto = "DNS SRV",
@@ -441,6 +470,7 @@ local function scan_clients(cur, domain, port)
 			online = dev.online or false,
 			count = rec.count > 0 and rec.count or 1,
 			last_ts = rec.last_ts or 0,
+			last_epoch = rec.last_epoch,
 			last_seen = rec.last_seen ~= "" and rec.last_seen or "-",
 			last_product = rec.last_product or "KMS TCP 连接",
 			products = prod_list,
@@ -550,7 +580,7 @@ function action_status()
 			local f = io.open("/usr/lib/opkg/info/luci-app-kms.control", "r")
 			local v = f and f:read("*a"):match("Version:%s*(%S+)")
 			if f then f:close() end
-			return v or "1.0.7"
+			return v or "1.0.8"
 		end)(),
 		engine_version = vlmcsd_ver,
 		enabled = enabled,

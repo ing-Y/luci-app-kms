@@ -31,6 +31,17 @@
 (function () {
 	var allClients = [];
 
+	function fmtClientTime(lastSeen, lastEpoch) {
+		var ep = Number(lastEpoch);
+		if (ep && ep > 1000000000) {
+			var d = new Date(ep * 1000);
+			var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+			return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+				+ ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+		}
+		return lastSeen || '-';
+	}
+
 	function renderTable() {
 		var S = window.kmsShared;
 		var q = (document.getElementById('kms-cli-filter').value || '').trim().toLowerCase();
@@ -58,7 +69,7 @@
 				+ '<td><strong>' + S.esc(c.last_product) + '</strong>' + prods + '</td>'
 				+ '<td><span class="kms-tag-mini ok">' + S.esc(c.proto) + '</span> <span class="kms-tag-mini">' + S.esc(c.source) + '</span></td>'
 				+ '<td><strong>' + S.esc(c.count) + '</strong></td>'
-				+ '<td style="white-space:nowrap;color:var(--kms-muted);">' + S.esc(c.last_seen) + '</td>'
+				+ '<td style="white-space:nowrap;color:var(--kms-muted);">' + S.esc(fmtClientTime(c.last_seen, c.last_epoch)) + '</td>'
 				+ '</tr>';
 		}).join('');
 	}
